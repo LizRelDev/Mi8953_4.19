@@ -19,3 +19,12 @@ Sumber adaptasi:
 2. Verifikasi setiap overlay DTBO terhadap DTB baru, termasuk pemilihan panel. Periksa modul vendor dan ABI, konfigurasi SELinux/BPF, firmware dan HAL. Modul 4.9 tidak bisa dipakai langsung pada 4.19. SIM tray, IR, sensor dan audio masih perlu validasi.
 3. Repack salinan boot asli dengan kernel baru saja, pertahankan ramdisk dan parameter asli. Periksa hasil unpack dan batas partisi. Hanya jika bootloader mendukung dan sudah terbuka, uji sementara dengan `fastboot boot` tanpa menulis partisi. Jika tidak mendukung, berhenti. Jangan ubah DTBO atau vbmeta untuk memaksa boot.
 4. Catat per build: boot, log kernel/pstore, layar, sentuhan, sidik jari, suhu, pengisian, penyimpanan, audio, kamera, SIM, Wi-Fi, Bluetooth dan suspend/resume. Bila gagal, kembali ke boot asli. Android 14, 15, 16 dan 17 belum diuji fisik.
+
+## Uji overlay tanpa perangkat (tabel Android v0 tanpa kompresi)
+
+```sh
+gcc -shared -fPIC -include limits.h -I scripts/dtc/libfdt scripts/dtc/libfdt/fdt*.c -o "$HOME/onclite-build/libfdt.so"
+python3 check-onclite-dtbo.py "$HOME/onclite-build/libfdt.so" "$HOME/onclite-build/out/arch/arm64/boot/dts/vendor/qcom/onclite.dtb" /path/to/dtbo.img
+```
+
+Setiap entri diuji terpisah. Hasil OK berarti overlay dapat diterapkan oleh libfdt, bukan bukti bootloader memilih entri yang tepat atau perangkat berfungsi.
