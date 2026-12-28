@@ -1014,7 +1014,9 @@
 	/delete-node/ case-therm-step;
 };
 
+#ifndef ONCLITE_BOARD
 #include "sdm632-coresight.dtsi"
+#endif
 
 /* GPU Overrides*/
 &msm_gpu {

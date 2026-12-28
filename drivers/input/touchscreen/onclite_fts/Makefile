@@ -1,0 +1,17 @@
+#
+# Makefile for the focaltech touchscreen drivers.
+#
+
+# Each configuration option enables a list of files.
+
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)	+=  focaltech_core.o
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)	+=  focaltech_ex_fun.o
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)	+=  focaltech_ex_mode.o
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)	+=  focaltech_flash.o
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)	+=  focaltech_gesture.o
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)	+=  focaltech_esdcheck.o
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)   +=  focaltech_i2c.o
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)   +=  focaltech_point_report_check.o
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)   +=  focaltech_flash/
+obj-$(CONFIG_MACH_XIAOMI_ONCLITE)   +=  focaltech_test/
+

@@ -5460,6 +5460,10 @@ unlock:
 	mutex_unlock(&chg->typec_lock);
 }
 
+#ifdef CONFIG_MACH_XIAOMI_ONCLITE
+bool g_charger_present;
+#endif
+
 static void smblib_micro_usb_plugin(struct smb_charger *chg, bool vbus_rising)
 {
 	int rc = 0;
@@ -5492,6 +5496,9 @@ void smblib_usb_plugin_hard_reset_locked(struct smb_charger *chg)
 	}
 
 	vbus_rising = (bool)(stat & USBIN_PLUGIN_RT_STS_BIT);
+#ifdef CONFIG_MACH_XIAOMI_ONCLITE
+	WRITE_ONCE(g_charger_present, vbus_rising);
+#endif
 
 	if (vbus_rising) {
 		/* Remove FCC_STEPPER 1.5A init vote to allow FCC ramp up */
@@ -5538,6 +5545,9 @@ void smblib_usb_plugin_locked(struct smb_charger *chg)
 	}
 
 	vbus_rising = (bool)(stat & USBIN_PLUGIN_RT_STS_BIT);
+#ifdef CONFIG_MACH_XIAOMI_ONCLITE
+	WRITE_ONCE(g_charger_present, vbus_rising);
+#endif
 	smblib_set_opt_switcher_freq(chg, vbus_rising ? chg->chg_freq.freq_5V :
 						chg->chg_freq.freq_removal);
 

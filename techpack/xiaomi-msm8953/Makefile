@@ -8,6 +8,10 @@ obj-y += fingerprint/
 obj-y += ir/
 obj-y += leds/
 
+else ifeq ($(CONFIG_MACH_XIAOMI_ONCLITE),y)
+obj-y += fingerprint/
+ccflags-y := -Wno-unused-function
+obj-y += stub.o
 else
 ccflags-y := -Wno-unused-function
 obj-y := stub.o

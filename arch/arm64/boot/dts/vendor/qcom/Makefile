@@ -1,3 +1,6 @@
+ifeq ($(CONFIG_MACH_XIAOMI_ONCLITE),y)
+dtb-y += onclite.dtb
+else
 ifeq ($(CONFIG_BUILD_ARM64_DT_OVERLAY),y)
         dtbo-$(CONFIG_ARCH_KONA) += \
                 kona-cdp-overlay.dtbo \
@@ -606,6 +609,8 @@ dtb-$(CONFIG_ARCH_SDM632) += sdm632-rumi.dtb \
 	sdm632-pm8004-qrd.dtb
 
 endif
+endif
+
 endif
 
 always		:= $(dtb-y)

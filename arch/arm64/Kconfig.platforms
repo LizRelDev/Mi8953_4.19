@@ -289,6 +289,20 @@ config ARCH_SDM450
 	  This enables support for the sdm450 chipset. If you do not
 	  wish to build a kernel that runs on this chipset, say 'N' here.
 
+config ARCH_SDM632
+	bool "Enable support for Qualcomm SDM632"
+	depends on ARCH_QCOM && ARCH_MSM8953
+	help
+	  Enable the SDM632 CPU clock driver on the shared MSM8953
+	  clock and peripheral infrastructure.
+
+config MACH_XIAOMI_ONCLITE
+	bool "Build Xiaomi Redmi 7 (onclite) device tree"
+	depends on ARCH_SDM632 && BUILD_ARM64_DT_OVERLAY
+	help
+	  Build the Xiaomi Redmi 7 board DTB for the legacy appended-DTB
+	  boot image layout. This experimental port does not generate DTBO.
+
 config ARCH_ROCKCHIP
 	bool "Rockchip Platforms"
 	select ARCH_HAS_RESET_CONTROLLER

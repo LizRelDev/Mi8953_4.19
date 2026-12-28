@@ -301,6 +301,7 @@
 	};
 };
 
+#ifndef ONCLITE_BOARD
 &cpuss_dump {
 	qcom,l1_tlb_dump0 {
 		qcom,dump-node = <&L1_TLB_0>;
@@ -336,3 +337,4 @@
 	};
 };
 
+#endif

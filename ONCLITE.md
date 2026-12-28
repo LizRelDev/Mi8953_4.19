@@ -1,0 +1,21 @@
+# Redmi 7 (onclite) — port eksperimen 4.19.325
+
+Target SDM632 + PMI632. Bukan paket flash. Gunakan direktori output baru untuk setiap target. Dibutuhkan clang-18, llvm-18, LLD 18, GCC/G++, binutils lintas arsitektur aarch64-linux-gnu dan arm-linux-gnueabi, make, flex, bison, bc, header OpenSSL/ELF, Python 3 dan gzip.
+
+```sh
+OUT="$HOME/onclite-build/out" LD_LLD="$HOME/onclite-build/toolchain/usr/lib/llvm-18/bin/ld.lld" JOBS=2 ./build-onclite.sh
+```
+
+Skrip menghasilkan `arch/arm64/boot/{Image.gz,Image.gz-dtb,SHA256SUMS}` dan `arch/arm64/boot/dts/vendor/qcom/onclite.dtb` di bawah OUT. DTB membawa simbol untuk overlay eksternal. Skrip tidak menghasilkan boot.img, DTBO atau paket modul untuk ROM.
+
+Sumber adaptasi:
+- https://github.com/onclitedevelopment/kernel_devicetree-onclite/tree/eb23fbf63f069bce631b19ddc3822fdac2171264 (msm-4.9): DTS papan, panel, power, kamera dan periferal.
+- https://github.com/LineageOS/android_kernel_xiaomi_onclite/tree/8aab452e4acd7cb9bcbd173a3db0fec443b35521 (lineage-21): GT1151Q, FocalTech, lct_tp_fm_info, AW87329, node flash PMI632 dan mincpubw. Pembaruan otomatis firmware layar sentuh dimatikan. CPU dump dan CoreSight SDM632 yang tidak memiliki referensi lengkap di tree ini dikecualikan untuk onclite.
+- https://github.com/LineageOS/android_device_xiaomi_onclite/blob/lineage-21/BoardConfig.mk : Android 14 memakai Image.gz-dtb, header boot v1, halaman 2048, partisi boot 64 MiB serta DTBO terpisah. Ini bukan jaminan format Android 15–17.
+
+## Sebelum uji perangkat
+
+1. Cocokkan model Redmi 7, build fingerprint, versi ROM dan image asli. Simpan boot dan DTBO asli serta cadangan data. Periksa header/cmdline, ukuran, ramdisk dan metadata AVB. Jangan memakai image ROM lain.
+2. Verifikasi setiap overlay DTBO terhadap DTB baru, termasuk pemilihan panel. Periksa modul vendor dan ABI, konfigurasi SELinux/BPF, firmware dan HAL. Modul 4.9 tidak bisa dipakai langsung pada 4.19. SIM tray, IR, sensor dan audio masih perlu validasi.
+3. Repack salinan boot asli dengan kernel baru saja, pertahankan ramdisk dan parameter asli. Periksa hasil unpack dan batas partisi. Hanya jika bootloader mendukung dan sudah terbuka, uji sementara dengan `fastboot boot` tanpa menulis partisi. Jika tidak mendukung, berhenti. Jangan ubah DTBO atau vbmeta untuk memaksa boot.
+4. Catat per build: boot, log kernel/pstore, layar, sentuhan, sidik jari, suhu, pengisian, penyimpanan, audio, kamera, SIM, Wi-Fi, Bluetooth dan suspend/resume. Bila gagal, kembali ke boot asli. Android 14, 15, 16 dan 17 belum diuji fisik.
