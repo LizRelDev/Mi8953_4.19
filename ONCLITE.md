@@ -1,12 +1,20 @@
 # Redmi 7 (onclite) — port eksperimen 4.19.325
 
-Target SDM632 + PMI632. Bukan paket flash. Gunakan direktori output baru untuk setiap target. Dibutuhkan clang-18, llvm-18, LLD 18, GCC/G++, binutils lintas arsitektur aarch64-linux-gnu dan arm-linux-gnueabi, make, flex, bison, bc, header OpenSSL/ELF, Python 3 dan gzip.
+Target SDM632 + PMI632. Gunakan direktori output baru untuk setiap target. Dibutuhkan clang-18, llvm-18, LLD 18, GCC/G++, binutils lintas arsitektur aarch64-linux-gnu dan arm-linux-gnueabi, make, flex, bison, bc, header OpenSSL/ELF, Python 3, gzip, zip, unzip, curl dan Telegram bot token/chat id. Skrip mencari `ld.lld` di PATH atau toolchain lokal, atau set `LD_LLD` secara eksplisit.
 
 ```sh
+export BOT_TOKEN='...' CHAT_ID='...'
 OUT="$HOME/onclite-build/out" LD_LLD="$HOME/onclite-build/toolchain/usr/lib/llvm-18/bin/ld.lld" JOBS=2 ./build-onclite.sh
 ```
 
-Skrip menghasilkan `arch/arm64/boot/{Image.gz,Image.gz-dtb,SHA256SUMS}` dan `arch/arm64/boot/dts/vendor/qcom/onclite.dtb` di bawah OUT. DTB membawa simbol untuk overlay eksternal. Skrip tidak menghasilkan boot.img, DTBO atau paket modul untuk ROM.
+Skrip membangun `arch/arm64/boot/{Image.gz,Image.gz-dtb,SHA256SUMS}` dan `arch/arm64/boot/dts/vendor/qcom/onclite.dtb` di bawah OUT, memeriksa magic arm64/DTB dan tidak adanya modul `.ko`, lalu otomatis mengemas kernel ke zip flashable AnyKernel3 `onclite-4.19.325-<commit>-<timestamp>.zip` beserta `.sha256`. Zip hanya berisi `Image.gz-dtb` dan memasang kernel lewat `split_boot; flash_boot;` sehingga ramdisk, cmdline, header boot dan data AVB asli dipertahankan; tidak ada `dtbo.img` di dalam zip. Setelah lolos uji `unzip -t`, skrip mengunggah zip ke Telegram memakai `BOT_TOKEN` dan `CHAT_ID`. DTB membawa simbol untuk overlay eksternal dan tetap tidak mengubah DTBO/vbmeta. Skrip tidak menghasilkan `boot.img` standalone atau paket modul untuk ROM.
+
+## Flash ke perangkat
+
+1. Cold backup partisi `boot` asli sebelum mencoba.
+2. Flash zip AnyKernel3 lewat recovery (misalnya TWRP/Lineage Recovery) yang mendukung zip sideload/install. Pemeriksaan perangkat menerima `onclite`/`onc`.
+3. Zip hanya mengganti kernel di partisi `boot`; DTBO dan vbmeta tidak disentuh. Jika boot gagal, pulihkan backup `boot` asli.
+4. Hasil build terakhir: `onclite-4.19.325-1714372f9f11-20261228-152552.zip` (20.254.913 byte, SHA-256 `37b75b28872e609ea7d8759057c36af568c290547e53caa04e6cf5a5e6e8e33d`); upload Telegram berhasil (`message_id=35`). Uji boot fisik belum dilakukan.
 
 Sumber adaptasi:
 - https://github.com/onclitedevelopment/kernel_devicetree-onclite/tree/eb23fbf63f069bce631b19ddc3822fdac2171264 (msm-4.9): DTS papan, panel, power, kamera dan periferal.
