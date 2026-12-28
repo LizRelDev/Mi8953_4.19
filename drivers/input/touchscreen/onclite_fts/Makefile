@@ -13,5 +13,4 @@ obj-$(CONFIG_MACH_XIAOMI_ONCLITE)	+=  focaltech_esdcheck.o
 obj-$(CONFIG_MACH_XIAOMI_ONCLITE)   +=  focaltech_i2c.o
 obj-$(CONFIG_MACH_XIAOMI_ONCLITE)   +=  focaltech_point_report_check.o
 obj-$(CONFIG_MACH_XIAOMI_ONCLITE)   +=  focaltech_flash/
-obj-$(CONFIG_MACH_XIAOMI_ONCLITE)   +=  focaltech_test/
 
