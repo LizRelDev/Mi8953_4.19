@@ -3,7 +3,20 @@ set -euo pipefail
 cd "$(dirname "$0")"
 repo=$PWD
 out=$(realpath -m "${OUT:-../out-onclite}")
-ld=${LD_LLD:-ld.lld-18}
+ld=${LD_LLD:-}
+if [ -z "$ld" ]; then
+  for cand in ld.lld-18 ld.lld /usr/lib/llvm-18/bin/ld.lld \
+              "$HOME/onclite-build/toolchain/usr/lib/llvm-18/bin/ld.lld"; do
+    if command -v "$cand" >/dev/null 2>&1; then
+      ld=$cand
+      break
+    fi
+  done
+fi
+if [ -z "$ld" ] || ! command -v "$ld" >/dev/null 2>&1; then
+  echo "ERROR: ld.lld not found; set LD_LLD=/path/to/ld.lld" >&2
+  exit 1
+fi
 jobs=${JOBS:-2}
 ak3_src=${AK3_DIR:-$repo/anykernel3}
 start=$(date +%s)
