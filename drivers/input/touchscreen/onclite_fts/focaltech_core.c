@@ -1478,9 +1478,8 @@ static int fts_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 	if (ret) {
 		FTS_ERROR("init production test fail");
 	}
-#endif
-
 	init_tp_selftest(client);
+#endif
 
 #if FTS_ESDCHECK_EN
 	ret = fts_esdcheck_init(ts_data);
