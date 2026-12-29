@@ -544,9 +544,9 @@ int fts_esdcheck_init(struct fts_ts_data *ts_data)
 *****************************************************************************/
 int fts_esdcheck_exit(struct fts_ts_data *ts_data)
 {
-	FTS_FUNC_ENTER();
-
-	FTS_FUNC_EXIT();
+	sysfs_remove_group(&ts_data->client->dev.kobj, &fts_esd_group);
+	fts_esdcheck_data.mode = DISABLE;
+	cancel_delayed_work_sync(&ts_data->esdcheck_work);
 	return 0;
 }
 #endif /* FTS_ESDCHECK_EN */

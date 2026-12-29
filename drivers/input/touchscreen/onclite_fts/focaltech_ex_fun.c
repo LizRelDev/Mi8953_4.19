@@ -93,7 +93,6 @@ static ssize_t fts_debug_write(struct file *filp, const char __user *buff, size_
 	int buflen = count;
 	int writelen = 0;
 	int ret = 0;
-	char tmp[25];
 	struct fts_ts_data *ts_data = fts_data;
 	struct i2c_client *client = ts_data->client;
 
@@ -145,9 +144,8 @@ static ssize_t fts_debug_write(struct file *filp, const char __user *buff, size_
 		break;
 
 	case PROC_HW_RESET:
-		snprintf(tmp, PAGE_SIZE, "%s", writebuf + 1);
-		tmp[buflen - 1] = '\0';
-		if (strncmp(tmp, "focal_driver", 12) == 0) {
+		if (count >= sizeof("focal_driver") &&
+		    !memcmp(writebuf + 1, "focal_driver", sizeof("focal_driver") - 1)) {
 			FTS_INFO("APK execute HW Reset");
 			fts_reset_proc(1);
 		}
@@ -818,9 +816,8 @@ static ssize_t fts_fwupgradebin_store(struct device *dev, struct device_attribut
 		FTS_ERROR("fw bin name's length(%d) fail", (int)count);
 		return -EINVAL;
 	}
-	memset(fwname, 0, sizeof(fwname));
-	snprintf(fwname, PAGE_SIZE, "%s", buf);
-	fwname[count - 1] = '\0';
+	memcpy(fwname, buf, count);
+	fwname[count - (buf[count - 1] == '\n')] = '\0';
 
 	FTS_INFO("upgrade with bin file through sysfs node");
 	mutex_lock(&input_dev->mutex);
@@ -861,9 +858,8 @@ static ssize_t fts_fwforceupg_store(struct device *dev, struct device_attribute 
 		FTS_ERROR("fw bin name's length(%d) fail", (int)count);
 		return -EINVAL;
 	}
-	memset(fwname, 0, sizeof(fwname));
-	snprintf(fwname, PAGE_SIZE, "%s", buf);
-	fwname[count - 1] = '\0';
+	memcpy(fwname, buf, count);
+	fwname[count - (buf[count - 1] == '\n')] = '\0';
 
 	FTS_INFO("force upgrade through sysfs node");
 	mutex_lock(&input_dev->mutex);

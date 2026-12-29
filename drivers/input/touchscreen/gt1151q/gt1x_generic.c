@@ -1887,6 +1887,7 @@ void gt1x_init_esd_protect(void)
 static void gt1x_deinit_esd_protect(void)
 {
 	gt1x_esd_switch(SWITCH_OFF);
+	cancel_delayed_work_sync(&esd_check_work);
 }
 
 void gt1x_esd_switch(s32 on)
@@ -2549,12 +2550,18 @@ s32 gt1x_init(void)
 	ret = gt1x_init_panel();
 	if (ret != 0) {
 		GTP_ERROR("Init panel failed.");
+		return ret;
 	}
 
 	gt1x_workqueue = create_singlethread_workqueue("gt1x_workthread");
 	if (gt1x_workqueue == NULL) {
 		GTP_ERROR("Create workqueue failed!");
+		return -ENOMEM;
 	}
+
+#if GTP_ESD_PROTECT
+	gt1x_init_esd_protect();
+#endif
 
 /* init auxiliary  node and functions */
 	gt1x_init_debug_node();

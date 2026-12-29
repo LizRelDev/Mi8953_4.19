@@ -73,10 +73,6 @@ static void tp_fb_notifier_resume_work(struct work_struct *work);
 static void tp_fb_notifier_suspend_work(struct work_struct *work);
 /*add for reslove the issue of resume&suspend time by qujiong end */
 
-/* add verify LCD by qujiong start */
-extern char g_lcd_id[128];
-/* add verify LCD by qujiong end */
-
 /*add charging flag for TP FW by qujiong begin*/
 extern bool g_charger_present;
 int charging_flag = 0;
@@ -935,6 +931,8 @@ static int fts_irq_registration(struct fts_ts_data *ts_data)
 	struct fts_ts_platform_data *pdata = ts_data->pdata;
 
 	ts_data->irq = gpio_to_irq(pdata->irq_gpio);
+	if (ts_data->irq < 0)
+		return ts_data->irq;
 	FTS_INFO("irq in ts_data:%d irq in client:%d", ts_data->irq, ts_data->client->irq);
 	if (ts_data->irq != ts_data->client->irq)
 		FTS_ERROR("IRQs are inconsistent, please check <interrupts> & <focaltech,irq-gpio> in DTS");
@@ -992,7 +990,9 @@ static int fts_input_init(struct fts_ts_data *ts_data)
 	}
 
 #if FTS_MT_PROTOCOL_B_EN
-	input_mt_init_slots(input_dev, pdata->max_touch_number, INPUT_MT_DIRECT);
+	ret = input_mt_init_slots(input_dev, pdata->max_touch_number, INPUT_MT_DIRECT);
+	if (ret)
+		goto err_point_buf;
 #else
 	input_set_abs_params(input_dev, ABS_MT_TRACKING_ID, 0, 0x0f, 0, 0);
 #endif
@@ -1171,21 +1171,19 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 
 	ret = fts_get_dt_coords(dev, "focaltech,display-coords", pdata);
 	if (ret < 0)
-		FTS_ERROR("Unable to get display-coords");
+		return ret;
 
 	/* key */
 	pdata->have_key = of_property_read_bool(np, "focaltech,have-key");
 	if (pdata->have_key) {
 		ret = of_property_read_u32(np, "focaltech,key-number", &pdata->key_number);
-		if (ret)
-			FTS_ERROR("Key number undefined!");
+		if (ret || !pdata->key_number || pdata->key_number > FTS_MAX_KEYS)
+			return -EINVAL;
 
 		ret = of_property_read_u32_array(np, "focaltech,keys",
 						                 pdata->keys, pdata->key_number);
 		if (ret)
 			FTS_ERROR("Keys undefined!");
-		else if (pdata->key_number > FTS_MAX_KEYS)
-			pdata->key_number = FTS_MAX_KEYS;
 
 		ret = of_property_read_u32(np, "focaltech,key-y-coord", &pdata->key_y_coord);
 		if (ret)
@@ -1205,11 +1203,11 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 	/* reset, irq gpio info */
 	pdata->reset_gpio = of_get_named_gpio_flags(np, "focaltech,reset-gpio", 0, &pdata->reset_gpio_flags);
 	if (pdata->reset_gpio < 0)
-		FTS_ERROR("Unable to get reset_gpio");
+		return pdata->reset_gpio;
 
 	pdata->irq_gpio = of_get_named_gpio_flags(np, "focaltech,irq-gpio", 0, &pdata->irq_gpio_flags);
 	if (pdata->irq_gpio < 0)
-		FTS_ERROR("Unable to get irq_gpio");
+		return pdata->irq_gpio;
 
 	ret = of_property_read_u32(np, "focaltech,max-touch-number", &temp_val);
 	if (0 == ret) {
@@ -1335,6 +1333,10 @@ static int fts_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 #endif
 	
 	FTS_FUNC_ENTER();
+	ret = onclite_match_panel("boe hx8394f");
+	if (ret)
+		return ret;
+
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
 		FTS_ERROR("I2C not supported");
 		return -ENODEV;
@@ -1348,7 +1350,7 @@ static int fts_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 		}
 		ret = fts_parse_dt(&client->dev, pdata);
 		if (ret)
-			FTS_ERROR("[DTS]DT parsing failed");
+			return ret;
 	} else {
 		pdata = client->dev.platform_data;
 	}
@@ -1364,15 +1366,14 @@ static int fts_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 		return -ENOMEM;
 	}
 
-	fts_data = ts_data;
 	ts_data->client = client;
 	ts_data->pdata = pdata;
 	i2c_set_clientdata(client, ts_data);
 
 	ts_data->ts_workqueue = create_singlethread_workqueue("fts_wq");
-	if (NULL == ts_data->ts_workqueue) {
-		FTS_ERROR("failed to create fts workqueue");
-	}
+	if (!ts_data->ts_workqueue)
+		return -ENOMEM;
+	fts_data = ts_data;
 
 	/*add for reslove the issue of resume&suspend time by qujiong begin */
 	INIT_WORK(&ts_data->fb_notify_work, tp_fb_notifier_resume_work);
@@ -1433,6 +1434,13 @@ static int fts_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 	printk("[FTS][tp_lockdown_info] lockdown=%s\n", ts_data->tp_lockdown_info_temp);
 	//end by likang @20171010
 
+	/* Secure the IRQ before publishing interfaces or starting ESD work. */
+	ret = fts_irq_registration(ts_data);
+	if (ret) {
+		FTS_ERROR("request irq failed");
+		goto err_irq_req;
+	}
+
 #ifdef SUPPORT_READ_TP_VERSION
 	fts_i2c_read_reg(client, FTS_REG_FW_VER, &regvalue);
 	memset(fw_version, 0, sizeof(fw_version));
@@ -1488,12 +1496,6 @@ static int fts_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 	}
 #endif
 
-	ret = fts_irq_registration(ts_data);
-	if (ret) {
-		FTS_ERROR("request irq failed");
-		goto err_irq_req;
-	}
-
 #if FTS_AUTO_UPGRADE_EN
 	ret = fts_fwupg_init(ts_data);
 	if (ret) {
@@ -1538,6 +1540,7 @@ err_power_init:
 err_input_init:
 	if (ts_data->ts_workqueue)
 		destroy_workqueue(ts_data->ts_workqueue);
+	fts_data = NULL;
 	devm_kfree(&client->dev, ts_data);
 
 	FTS_FUNC_EXIT();
@@ -1556,6 +1559,15 @@ static int fts_ts_remove(struct i2c_client *client)
 	struct fts_ts_data *ts_data = i2c_get_clientdata(client);
 
 	FTS_FUNC_ENTER();
+
+#if defined(CONFIG_FB)
+	fb_unregister_client(&ts_data->fb_notif);
+	cancel_work_sync(&ts_data->fb_notify_work);
+	cancel_work_sync(&ts_data->fb_notify_suspend_work);
+#elif defined(CONFIG_HAS_EARLYSUSPEND)
+	unregister_early_suspend(&ts_data->early_suspend);
+#endif
+	disable_irq(ts_data->irq);
 
 #if FTS_POINT_REPORT_CHECK_EN
 	fts_point_report_check_exit(ts_data);
@@ -1587,13 +1599,6 @@ static int fts_ts_remove(struct i2c_client *client)
 	fts_gesture_exit(client);
 #endif
 
-#if defined(CONFIG_FB)
-	if (fb_unregister_client(&ts_data->fb_notif))
-		FTS_ERROR("Error occurred while unregistering fb_notifier.");
-#elif defined(CONFIG_HAS_EARLYSUSPEND)
-	unregister_early_suspend(&ts_data->early_suspend);
-#endif
-
 	free_irq(ts_data->irq, ts_data);
 	input_unregister_device(ts_data->input_dev);
 
@@ -1617,6 +1622,7 @@ static int fts_ts_remove(struct i2c_client *client)
 	kfree_safe(ts_data->point_buf);
 	kfree_safe(ts_data->events);
 
+	fts_data = NULL;
 	devm_kfree(&client->dev, ts_data);
 
 	FTS_FUNC_EXIT();
@@ -1784,27 +1790,6 @@ static int __init fts_ts_init(void)
 	int ret = 0;
 
 	FTS_FUNC_ENTER();
-	/* add verify LCD by qujiong start */
-	if (IS_ERR_OR_NULL(g_lcd_id))
-	{
-		FTS_ERROR("g_lcd_id is ERROR!\n");
-		ret = -ENODEV;
-		return ret;
-	}
-	else
-	{
-		if (strstr(g_lcd_id,"boe hx8394f") != NULL)
-		{
-			FTS_INFO("LCM is right! [Vendor]boe [IC]hx8394f\n");
-		}
-		else
-		{
-			FTS_ERROR("Unknown LCM!\n");
-			ret = -ENODEV;
-			return ret;
-		}
-	}
-	/* add verify LCD by qujiong end */
 	ret = i2c_add_driver(&fts_ts_driver);
 	if ( ret != 0 ) {
 		FTS_ERROR("Focaltech touch screen driver init failed!");

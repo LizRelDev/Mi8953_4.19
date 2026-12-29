@@ -1,6 +1,6 @@
 source "techpack/xiaomi-msm8953/touchscreen/focaltech_touch/Kconfig"
+# Both TD4310 variants use the same DSX symbols and bus choice.
 source "techpack/xiaomi-msm8953/touchscreen/td4310_e7/Kconfig"
-source "techpack/xiaomi-msm8953/touchscreen/td4310_lansi_e7/Kconfig"
 source "techpack/xiaomi-msm8953/touchscreen/nt36xxx/Kconfig"
 source "techpack/xiaomi-msm8953/touchscreen/gt9xx/Kconfig"
 

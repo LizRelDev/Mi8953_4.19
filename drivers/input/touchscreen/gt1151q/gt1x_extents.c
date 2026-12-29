@@ -39,6 +39,7 @@
 
 #define GESTURE_NODE "goodix_gesture"
 #define GESTURE_MAX_POINT_COUNT    64
+#define GESTURE_MAX_EXTRA_LEN      32
 
 #pragma pack(1)
 typedef struct {
@@ -195,14 +196,14 @@ s32 gesture_event_handler(struct input_dev * dev)
 		len = GESTURE_MAX_POINT_COUNT;
 	}
 
-	if (extra_len > 32) {
-	    GTP_ERROR("Gesture contain too many extra data!(%d)", extra_len);
-	    extra_len = 32;
+	if (extra_len > GESTURE_MAX_EXTRA_LEN) {
+		GTP_ERROR("Gesture contain too many extra data!(%d)", extra_len);
+		extra_len = GESTURE_MAX_EXTRA_LEN;
 	}
 
 	/* get gesture extra info */
 	if (extra_len >= 0) {
-		u8 ges_data[extra_len + 1];
+		u8 ges_data[GESTURE_MAX_EXTRA_LEN + 1];
 
 		/* head 4 + extra data * 4 + chksum 1 */
 		ret = gt1x_i2c_read(GTP_REG_WAKEUP_GESTURE + 4,
@@ -253,7 +254,7 @@ s32 gesture_event_handler(struct input_dev * dev)
 
 	/* get gesture point data */
 	if (len > 0) { /* coor num * 4 + chksum 2*/
-		u8 ges_data[len * 4 + 2];
+		u8 ges_data[GESTURE_MAX_POINT_COUNT * 4 + 2];
 
 		ret = gt1x_i2c_read(GES_BUFFER_ADDR, ges_data, len * 4);
 		if (ret < 0) {

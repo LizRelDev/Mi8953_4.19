@@ -13,7 +13,8 @@
 		interrupts = <65 0x2>;
 		vdd_ana-supply = <&pm8953_l10>;
 		vcc_i2c-supply = <&pm8953_l6>;
-		pinctrl-names = "default", "int-output-high", "int-output-low",
+		/* Avoid automatic pin selection before the driver checks the panel. */
+		pinctrl-names = "int-default", "int-output-high", "int-output-low",
 				"int-input", "erst_as_default", "erst_output_low",
 				"erst_output_high";
 		pinctrl-0 = <&ts_int_default>;

@@ -35,10 +35,6 @@
 
 #define IIC_MAX_TRANSFER_SIZE       250
 
-//lihongshuai@20181102
-#define GTP_ITO_TEST_SELF      1
-
-
 /* Customize your I/O ports & I/O operations */
 #ifdef GTP_CONFIG_OF
 extern int gt1x_rst_gpio;

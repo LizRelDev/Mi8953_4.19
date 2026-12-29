@@ -26,7 +26,7 @@
 #include "mdss_debug.h"
 #include "mdss_livedisplay.h"
 #ifdef CONFIG_MACH_XIAOMI_ONCLITE
-char g_lcd_id[128];
+const char *onclite_panel_name;
 #endif
 
 #define DT_CMD_HDR 6
@@ -3127,7 +3127,7 @@ int mdss_dsi_panel_init(struct device_node *node,
 	int ndx)
 {
 	int rc = 0;
-	static const char *panel_name;
+	const char *panel_name;
 	struct mdss_panel_info *pinfo;
 
 	if (!node || !ctrl_pdata) {
@@ -3146,9 +3146,6 @@ int mdss_dsi_panel_init(struct device_node *node,
 	} else {
 		pr_info("%s: Panel Name = %s\n", __func__, panel_name);
 		strlcpy(&pinfo->panel_name[0], panel_name, MDSS_MAX_PANEL_LEN);
-#ifdef CONFIG_MACH_XIAOMI_ONCLITE
-		strscpy(g_lcd_id, panel_name, sizeof(g_lcd_id));
-#endif
 	}
 	rc = mdss_panel_parse_dt(node, ctrl_pdata);
 	if (rc) {
@@ -3170,5 +3167,9 @@ int mdss_dsi_panel_init(struct device_node *node,
 			mdss_dsi_panel_apply_display_setting;
 	ctrl_pdata->switch_mode = mdss_dsi_panel_switch_mode;
 
+#ifdef CONFIG_MACH_XIAOMI_ONCLITE
+	/* Publish the immutable DT string only after successful panel parsing. */
+	WRITE_ONCE(onclite_panel_name, panel_name);
+#endif
 	return 0;
 }

@@ -447,7 +447,6 @@ extern int gt1x_select_gesture_mode(struct input_dev *dev,unsigned int type,unsi
 
 struct goodix_pinctrl {
 	struct pinctrl *ts_pinctrl;
-	struct pinctrl_state *int_default;
 	struct pinctrl_state *int_out_high;
 	struct pinctrl_state *int_out_low;
 	struct pinctrl_state *int_input;

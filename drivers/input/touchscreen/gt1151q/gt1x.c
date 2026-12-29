@@ -29,9 +29,6 @@
 /*shenwenbin add for show TP info for *#87# 20180120 end*/
 
 
-//qujiong
-extern char g_lcd_id[128];
-
 static struct work_struct gt1x_work;
 
 //lihongshuai@20181108
@@ -50,11 +47,6 @@ struct goodix_pinctrl gt_pinctrl;
 int gt1x_rst_gpio;
 int gt1x_int_gpio;
 #endif
-
-//lihongshuai@20181030
-extern s32 gtp_test_sysfs_init(void);
-//lihongshuai@20181030
-
 
 /*shenwenbin add for runin 20180120 begin*/
 extern int i2c_devinfo_device_write(char *buf);
@@ -171,7 +163,8 @@ int gt1x_select_gesture_mode(struct input_dev *dev, unsigned int type, unsigned 
 
 //Begin xiaopei 2018-3-9 add for tp gesture node
 static struct kobject *gt_tp_device;
-static ssize_t gesture_store(struct device *dev, struct device_attribute *attr, const char *buff, size_t count)
+static ssize_t gesture_store(struct kobject *kobj, struct kobj_attribute *attr,
+			     const char *buff, size_t count)
 {
 	//printk(" buff =  %s \n",buff);
 	if((strncmp(buff, "1", 1)  == 0))
@@ -186,31 +179,29 @@ static ssize_t gesture_store(struct device *dev, struct device_attribute *attr, 
 	}
 	return count;
 }
-static ssize_t gesture_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t gesture_show(struct kobject *kobj, struct kobj_attribute *attr,
+			    char *buf)
 {
 	 ssize_t count;
 	 count = sprintf(buf, "gt_gesture_enable =  %d\n", gesture_enabled);
 	 return count;
 }
-static DEVICE_ATTR(wakeup_gesture_enable, S_IRUGO|S_IWUSR, gesture_show, gesture_store);
+static struct kobj_attribute gesture_attr =
+	__ATTR(wakeup_gesture_enable, 0644, gesture_show, gesture_store);
 
 static int tp_gesture_creat_sys_entry(void)
 {
-	int32_t rc = 0;
+	int rc;
 
 	gt_tp_device = kobject_create_and_add("android_touch", NULL);
-	if (gt_tp_device == NULL) {
-		//printk(" %s: subsystem_register failed\n", __func__);
-		rc = -ENOMEM;
-		return rc ;
-	}
-	rc = sysfs_create_file(gt_tp_device, &dev_attr_wakeup_gesture_enable.attr);
+	if (!gt_tp_device)
+		return -ENOMEM;
+	rc = sysfs_create_file(gt_tp_device, &gesture_attr.attr);
 	if (rc) {
-		//printk(" %s: sysfs_create_file failed\n", __func__);
-		kobject_del(gt_tp_device);
+		kobject_put(gt_tp_device);
+		gt_tp_device = NULL;
 	}
-	printk(" %s: sysfs_create_file succeed\n", __func__);
-	return 0 ;
+	return rc;
 }
 //add for tp gesture node end
 //begin songxihao 20170929 for add lockdown_info sys & fw_version sys
@@ -238,12 +229,11 @@ static ssize_t goodix_lockdown_store(struct device *dev,
 					            struct device_attribute *attr,
 					            const char *buf, size_t size)
 {
-		if (size > 49)
-				return -EINVAL;
-		strlcpy(gt1x_tp_lockdown_info, buf, size);
-		if (gt1x_tp_lockdown_info[size-1] == '\n')
-				gt1x_tp_lockdown_info[size-1] = 0;
-		return size;
+	if (!size || size > 49)
+		return -EINVAL;
+	memcpy(gt1x_tp_lockdown_info, buf, size);
+	gt1x_tp_lockdown_info[size - (buf[size - 1] == '\n')] = '\0';
+	return size;
 }
 
 static ssize_t goodix_fwversion_show(struct device *dev,
@@ -504,42 +494,24 @@ static struct regulator *vcc_i2c;
 static int gt1x_parse_dt(struct device *dev)
 {
 	struct device_node *np;
-	int ret = 0;
 
 	if (!dev)
 		return -ENODEV;
 
 	np = dev->of_node;
 	gt1x_int_gpio = of_get_named_gpio(np, "goodix,irq-gpio", 0);
+	if (gt1x_int_gpio < 0)
+		return gt1x_int_gpio;
 	gt1x_rst_gpio = of_get_named_gpio(np, "goodix,reset-gpio", 0);
+	if (gt1x_rst_gpio < 0)
+		return gt1x_rst_gpio;
 
-	if (!gpio_is_valid(gt1x_int_gpio) || !gpio_is_valid(gt1x_rst_gpio)) {
-		GTP_ERROR("Invalid GPIO, irq-gpio:%d, rst-gpio:%d",
-			gt1x_int_gpio, gt1x_rst_gpio);
-		return -EINVAL;
-	}
+	vdd_ana = devm_regulator_get(dev, "vdd_ana");
+	if (IS_ERR(vdd_ana))
+		return PTR_ERR(vdd_ana);
 
-	vdd_ana = regulator_get(dev, "vdd_ana");
-	if (IS_ERR(vdd_ana)) {
-	    GTP_ERROR("regulator get of vdd_ana failed");
-	    ret = PTR_ERR(vdd_ana);
-	    vdd_ana = NULL;
-	    return ret;
-	}
-
-	vcc_i2c = regulator_get(dev, "vcc_i2c");
-	if (IS_ERR(vcc_i2c)) {
-		GTP_ERROR("regulator get of vcc_i2c failed");
-		ret = PTR_ERR(vcc_i2c);
-		vcc_i2c = NULL;
-		goto ERR_GET_VCC;
-	}
-	return 0;
-ERR_GET_VCC:
-	regulator_put(vdd_ana);
-	vdd_ana = NULL;
-	return ret;
-
+	vcc_i2c = devm_regulator_get(dev, "vcc_i2c");
+	return PTR_ERR_OR_ZERO(vcc_i2c);
 }
 
 /**
@@ -557,17 +529,11 @@ static int goodix_pinctrl_init(struct i2c_client *client)
 		return ret;
 	}
 
-	gt_pinctrl.int_default = pinctrl_lookup_state(gt_pinctrl.ts_pinctrl, "default");
-	if (IS_ERR_OR_NULL(gt_pinctrl.int_default)) {
-		GTP_ERROR("Pin state[default] not found");
-		ret = PTR_ERR(gt_pinctrl.int_default);
-		goto exit_put;
-	}
-
 	gt_pinctrl.int_out_high = pinctrl_lookup_state(gt_pinctrl.ts_pinctrl, "int-output-high");
 	if (IS_ERR_OR_NULL(gt_pinctrl.int_out_high)) {
 		GTP_ERROR("Pin state[int-output-high] not found");
 		ret = PTR_ERR(gt_pinctrl.int_out_high);
+		goto exit_put;
 	}
 
 	gt_pinctrl.int_out_low = pinctrl_lookup_state(gt_pinctrl.ts_pinctrl, "int-output-low");
@@ -585,20 +551,21 @@ static int goodix_pinctrl_init(struct i2c_client *client)
 	}
 	gt_pinctrl.erst_as_default = pinctrl_lookup_state(gt_pinctrl.ts_pinctrl, "erst_as_default");
 	if (IS_ERR_OR_NULL(gt_pinctrl.erst_as_default)) {
-		GTP_ERROR("Pin state[int-output-high] not found");
+		GTP_ERROR("Pin state[erst_as_default] not found");
 		ret = PTR_ERR(gt_pinctrl.erst_as_default);
+		goto exit_put;
 	}
 
 	gt_pinctrl.erst_output_high = pinctrl_lookup_state(gt_pinctrl.ts_pinctrl, "erst_output_high");
 	if (IS_ERR_OR_NULL(gt_pinctrl.erst_output_high)) {
-		GTP_ERROR("Pin state[int-output-low] not found");
+		GTP_ERROR("Pin state[erst_output_high] not found");
 		ret = PTR_ERR(gt_pinctrl.erst_output_high);
 		goto exit_put;
 	}
 
 	gt_pinctrl.erst_output_low = pinctrl_lookup_state(gt_pinctrl.ts_pinctrl, "erst_output_low");
 	if (IS_ERR_OR_NULL(gt_pinctrl.erst_output_low)) {
-		GTP_ERROR("Pin state[int-input] not found");
+		GTP_ERROR("Pin state[erst_output_low] not found");
 		ret = PTR_ERR(gt_pinctrl.erst_output_low);
 		goto exit_put;
 	}
@@ -606,7 +573,6 @@ static int goodix_pinctrl_init(struct i2c_client *client)
 exit_put:
 	devm_pinctrl_put(gt_pinctrl.ts_pinctrl);
 	gt_pinctrl.ts_pinctrl= NULL;
-	gt_pinctrl.int_default = NULL;
 	gt_pinctrl.int_out_high = NULL;
 	gt_pinctrl.int_out_low = NULL;
 	gt_pinctrl.int_input= NULL;
@@ -636,8 +602,12 @@ int gt1x_power_switch(int on)
 	if (on) {
 		GTP_DEBUG("GTP power on.");
 		ret = regulator_enable(vdd_ana);
+		if (ret)
+			return ret;
 		udelay(2);
 		ret = regulator_enable(vcc_i2c);
+		if (ret)
+			regulator_disable(vdd_ana);
 	} else {
 		GTP_DEBUG("GTP power off.");
 		ret = regulator_disable(vcc_i2c);
@@ -649,58 +619,22 @@ int gt1x_power_switch(int on)
 }
 #endif
 
-static void gt1x_remove_gpio_and_power(void)
-{
-	if (gpio_is_valid(gt1x_int_gpio))
-		gpio_free(gt1x_int_gpio);
-
-	if (gpio_is_valid(gt1x_rst_gpio))
-		gpio_free(gt1x_rst_gpio);
-
-#ifdef GTP_CONFIG_OF
-	if (vcc_i2c)
-		regulator_put(vcc_i2c);
-
-	if (vdd_ana)
-		regulator_put(vdd_ana);
-#endif
-
-	if (gt1x_i2c_client && gt1x_i2c_client->irq)
-		free_irq(gt1x_i2c_client->irq, gt1x_i2c_client);
-
-}
-
-
 /**
  * gt1x_request_io_port - Request gpio(INT & RST) ports.
  */
-static s32 gt1x_request_io_port(void)
+static int gt1x_request_io_port(struct i2c_client *client)
 {
-	s32 ret = 0;
+	struct device *dev = &client->dev;
+	int ret;
 
-	GTP_DEBUG_FUNC();
-	ret = gpio_request(GTP_INT_PORT, "GTP_INT_IRQ");
-	if (ret < 0) {
-		GTP_ERROR("Failed to request GPIO:%d, ERRNO:%d", (s32) GTP_INT_PORT, ret);
-		ret = -ENODEV;
-	} else {
-		GTP_GPIO_AS_INT(GTP_INT_PORT);
-		gt1x_i2c_client->irq = GTP_INT_IRQ;
-	}
-
-	ret = gpio_request(GTP_RST_PORT, "GTP_RST_PORT");
-	if (ret < 0) {
-		GTP_ERROR("Failed to request GPIO:%d, ERRNO:%d", (s32) GTP_RST_PORT, ret);
-		ret = -ENODEV;
-	}
-
-	//GTP_GPIO_AS_INPUT(GTP_RST_PORT); //lihongshuai@20181105
-	if (ret < 0) {
-		gpio_free(GTP_RST_PORT);
-		gpio_free(GTP_INT_PORT);
-	}
-
-	return ret;
+	ret = devm_gpio_request_one(dev, GTP_INT_PORT, GPIOF_IN, "GTP_INT_IRQ");
+	if (ret)
+		return ret;
+	ret = GTP_INT_IRQ;
+	if (ret < 0)
+		return ret;
+	client->irq = ret;
+	return devm_gpio_request(dev, GTP_RST_PORT, "GTP_RST_PORT");
 }
 
 /**
@@ -720,10 +654,7 @@ static s32 gt1x_request_irq(void)
 	ret = request_irq(gt1x_i2c_client->irq, gt1x_ts_irq_handler, irq_table[gt1x_int_type], gt1x_i2c_client->name, gt1x_i2c_client);
 	if (ret) {
 		GTP_ERROR("Request IRQ failed!ERRNO:%d.", ret);
-		GTP_GPIO_AS_INPUT(GTP_INT_PORT);
-		gpio_free(GTP_INT_PORT);
-
-		return -1;
+		return ret;
 	} else {
 		gt1x_irq_disable();
 		return 0;
@@ -735,9 +666,9 @@ static s32 gt1x_request_irq(void)
  * Return
  *      0: succeed, -1: failed.
  */
-static s8 gt1x_request_input_dev(void)
+static int gt1x_request_input_dev(void)
 {
-	s8 ret = -1;
+	int ret;
 #if GTP_HAVE_TOUCH_KEY
 	u8 index = 0;
 #endif
@@ -753,7 +684,9 @@ static s8 gt1x_request_input_dev(void)
 	input_dev->evbit[0] = BIT_MASK(EV_SYN) | BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
 #if GTP_ICS_SLOT_REPORT
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(3, 7, 0))
-	input_mt_init_slots(input_dev, GTP_MAX_TOUCH, INPUT_MT_DIRECT);
+	ret = input_mt_init_slots(input_dev, GTP_MAX_TOUCH, INPUT_MT_DIRECT);
+	if (ret)
+		goto free_input;
 #else
 	input_mt_init_slots(input_dev, GTP_MAX_TOUCH);
 #endif
@@ -797,10 +730,15 @@ static s8 gt1x_request_input_dev(void)
 	ret = input_register_device(input_dev);
 	if (ret) {
 		GTP_ERROR("Register %s input device failed", input_dev->name);
-		return -ENODEV;
+		goto free_input;
 	}
 
 	return 0;
+
+free_input:
+	input_free_device(input_dev);
+	input_dev = NULL;
+	return ret;
 }
 
 
@@ -826,75 +764,58 @@ static int gt1x_ts_probe(struct i2c_client *client, const struct i2c_device_id *
 #endif
 /*shenwenbin add for show TP info for *#87# 20180120 end*/
 
+	ret = onclite_match_panel("CSOT otm1901a");
+	if (ret)
+		return ret;
+
 	//do NOT remove these logs
 	GTP_INFO("GTP Driver Version: %s", GTP_DRIVER_VERSION);
 	GTP_INFO("GTP I2C Address: 0x%02x", client->addr);
-	gt1x_i2c_client = client;
-	spin_lock_init(&irq_lock);
-
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
 		GTP_ERROR("I2C check functionality failed.");
 		return -ENODEV;
 	}
 
 #ifdef GTP_CONFIG_OF	/* device tree support */
-	if (client->dev.of_node) {
-		gt1x_parse_dt(&client->dev);
-	}
+	ret = gt1x_parse_dt(&client->dev);
+	if (ret)
+		return ret;
 #endif
 	/* init pinctrl states */
-	ret  = goodix_pinctrl_init(client);
-	if (ret < 0)
-		GTP_ERROR("Init pinctrl states failed.");
-
- //add by likang for pinctrl @20171130/
-
-	if (!ret && gt_pinctrl.ts_pinctrl) {
-		ret = pinctrl_select_state(gt_pinctrl.ts_pinctrl, gt_pinctrl.int_out_low);
-		if (ret < 0) {
-			dev_err(&client->dev,"failed to select pin to eint_output_low");
-		}
-		ret = pinctrl_select_state(gt_pinctrl.ts_pinctrl,gt_pinctrl.erst_output_low);
-		if (ret < 0) {
-			dev_err(&client->dev,"failed to select pin to erst_as_default");
-		}
-		msleep(10);
-	}
-	ret = gt1x_power_switch(1);
-	if (ret) {
-		GTP_ERROR("GTP power on failed.");
-		return -EINVAL;
-	}
-	msleep(50);
-	//end by likang
-   // #else			/* use gpio defined in gt9xx.h */
-	//gtp_rst_gpio = GTP_RST_PORT;
-	//gtp_int_gpio = GTP_INT_PORT;
-	//#endif
-
-	ret = gt1x_request_io_port();
-	if (ret < 0) {
-		GTP_ERROR("GTP request IO port failed.");
+	ret = goodix_pinctrl_init(client);
+	if (ret)
 		return ret;
-	}
-	//begin xiaopei add if init failed ,means no Goodix TP
+	ret = gt1x_request_io_port(client);
+	if (ret)
+		return ret;
+	ret = pinctrl_select_state(gt_pinctrl.ts_pinctrl, gt_pinctrl.int_out_low);
+	if (ret)
+		return ret;
+	ret = pinctrl_select_state(gt_pinctrl.ts_pinctrl, gt_pinctrl.erst_output_low);
+	if (ret)
+		return ret;
+	msleep(10);
+	gt1x_i2c_client = client;
+	spin_lock_init(&irq_lock);
+	ret = gt1x_power_switch(1);
+	if (ret)
+		goto clear_client;
+	msleep(50);
+
 	ret = gt1x_init();
-	if(ret != 0)
-		  goto ERROR_INIT;//
-	//end add
+	if (ret)
+		goto power_off;
 	INIT_WORK(&gt1x_work, gt1x_ts_work_func);
+	INIT_WORK(&gt_resmue, gt1x_resume);
+	INIT_WORK(&gt_suspend, gt1x_suspend);
 
 	ret = gt1x_request_input_dev();
-	if (ret < 0) {
-		GTP_ERROR("GTP request input dev failed");
-	}
+	if (ret)
+		goto deinit;
 
 	ret = gt1x_request_irq();
-	if (ret < 0) {
-		GTP_INFO("GTP works in polling mode.");
-	} else {
-		GTP_INFO("GTP works in interrupt mode.");
-	}
+	if (ret)
+		goto unregister_input;
 
 	//begin songxihao 20170929 for add lockdown_info sys & fw_version sys
 	get_lockdown_info(client,gt1x_tp_lockdown_info);
@@ -909,7 +830,6 @@ static int gt1x_ts_probe(struct i2c_client *client, const struct i2c_device_id *
 
 #if GTP_ESD_PROTECT
 	// must before auto update
-	gt1x_init_esd_protect();
 	gt1x_esd_switch(SWITCH_ON);
 #endif
 
@@ -943,36 +863,21 @@ static int gt1x_ts_probe(struct i2c_client *client, const struct i2c_device_id *
  /*shenwenbin add for runin 20180120 begin*/
 //	i2c_devinfo_device_write("TP:1;");
  /*shenwenbin add for runin 20180120 end*/
-  /* Begin xiaopei add gesture wakeup 2018-3-9 */
-  tp_gesture_creat_sys_entry();
-  /* End xiaopei add gesture wakeup 2018-3-9 */
-
-//lihongshuai@2018.10.30
-#if  GTP_ITO_TEST_SELF
-	gtp_test_sysfs_init();
-#endif
-
-INIT_WORK(&gt_resmue, gt1x_resume);
-INIT_WORK(&gt_suspend, gt1x_suspend);
-//lihongshuai@2018.10.30
+	if (tp_gesture_creat_sys_entry())
+		dev_warn(&client->dev, "Cannot create gesture control\n");
 
 	return 0;
-//Begin xiaopei add
-ERROR_INIT:
-	gpio_free(GTP_RST_PORT);
-	gpio_free(GTP_INT_PORT);
-	devm_pinctrl_put(gt_pinctrl.ts_pinctrl);
-	regulator_disable(vdd_ana);
-	regulator_disable(vcc_i2c);
-/*shenwenbin add for runin 20180120 begin*/
-//	i2c_devinfo_device_write("TP:0;");
-/*shenwenbin add for runin 20180120 end*/
 
+unregister_input:
+	input_unregister_device(input_dev);
+	input_dev = NULL;
+deinit:
+	gt1x_deinit();
+power_off:
+	gt1x_power_switch(0);
+clear_client:
+	gt1x_i2c_client = NULL;
 	return ret;
-	//vdd_ana = NULL;
- //end
-
-
 }
 
 /**
@@ -984,17 +889,25 @@ static int gt1x_ts_remove(struct i2c_client *client)
 {
 	GTP_DEBUG_FUNC();
 	GTP_INFO("GTP driver removing...");
+	kobject_put(gt_tp_device);
+	gt_tp_device = NULL;
+	goodix_remove_sysfs(client);
 	gt1x_unregister_powermanger();
+	cancel_work_sync(&gt_resmue);
+	cancel_work_sync(&gt_suspend);
 
 #if GTP_GESTURE_WAKEUP
 	disable_irq_wake(client->irq);
 #endif
+	disable_irq(client->irq);
+	cancel_work_sync(&gt1x_work);
 	gt1x_deinit();
+	free_irq(client->irq, client);
+	irq_is_disable = 0;
 	input_unregister_device(input_dev);
-	gt1x_remove_gpio_and_power();
-	//begin songxihao 20170929 for add lockdown_info sys & fw_version sys
-		goodix_remove_sysfs(client);
-	//end songxihao 20170929
+	input_dev = NULL;
+	gt1x_power_switch(0);
+	gt1x_i2c_client = NULL;
 
 
 	return 0;
@@ -1160,28 +1073,6 @@ static int __init gt1x_ts_init(void)
 {
 	int ret = 0;
 	GTP_DEBUG_FUNC();
-	/* add verify LCD by qujiong start */
-	if (IS_ERR_OR_NULL(g_lcd_id))
-	{
-		GTP_ERROR("g_lcd_id is ERROR!\n");
-		ret = -ENODEV;
-		return ret;
-	}
-	else
-	{
-		if (strstr(g_lcd_id,"CSOT otm1901a") != NULL)
-		{
-			GTP_INFO("LCM is right! [Vendor]CSOT [IC] otm1901a\n");
-		}
-		else
-		{
-			GTP_ERROR("Unknown LCM!\n");
-			ret = -ENODEV;
-			return ret;
-		}
-	}
-	/* add verify LCD by qujiong end */
-
 	GTP_INFO("GTP driver installing...");
 	gt1x_wq = create_singlethread_workqueue("gt1x_wq");
 	if (!gt1x_wq) {
@@ -1189,7 +1080,10 @@ static int __init gt1x_ts_init(void)
 		return -ENOMEM;
 	}
 
-	return i2c_add_driver(&gt1x_ts_driver);
+	ret = i2c_add_driver(&gt1x_ts_driver);
+	if (ret)
+		destroy_workqueue(gt1x_wq);
+	return ret;
 }
 
 /**
