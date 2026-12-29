@@ -33,25 +33,33 @@ args=(ARCH=arm64 O="$out" CC=clang-18 LD="$ld" AR=llvm-ar-18 NM=llvm-nm-18
 make "${args[@]}" vendor/onclite_defconfig
 for flag in ARCH_SDM632 MACH_XIAOMI_ONCLITE BUILD_ARM64_DT_OVERLAY \
             QPNP_SMB5 QPNP_QG USB_DWC3_MSM_LEGACY DEVTMPFS CGROUP_DEVICE \
-            CGROUP_PIDS SECURITY_SELINUX RMNET_DATA SERIAL_MSM; do
-  grep -qx "CONFIG_${flag}=y" "$out/.config"
+            CGROUP_PIDS SECURITY_SELINUX RMNET_DATA SERIAL_MSM PRONTO_WLAN \
+            WCNSS_CORE_PRONTO FINGERPRINT_FPC GOODIX_FINGERPRINT; do
+  grep -qx "CONFIG_${flag}=y" "$out/.config" || { echo "Missing CONFIG_${flag}=y" >&2; exit 1; }
 done
-grep -qx '# CONFIG_USB_DWC3_QCOM is not set' "$out/.config"
-grep -qx '# CONFIG_MODULE_SIG is not set' "$out/.config"
+for flag in USB_DWC3_QCOM MODULE_SIG FINGERPRINT_FPC1020 FINGERPRINT_GOODIX_GF3208; do
+  grep -qx "# CONFIG_${flag} is not set" "$out/.config" || { echo "Unexpected CONFIG_$flag" >&2; exit 1; }
+done
 
 make "${args[@]}" -j"$jobs" dtbs Image.gz modules
 
 boot=$out/arch/arm64/boot
 dtb=$boot/dts/vendor/qcom/onclite.dtb
-python3 - "$boot/Image.gz" "$dtb" <<'PY'
-import sys, gzip, struct, pathlib
-image, dtb = map(pathlib.Path, sys.argv[1:])
+python3 - "$boot/Image.gz" "$dtb" "$out/scripts/dtc/dtc" <<'PY'
+import sys, gzip, struct, pathlib, subprocess
+image, dtb, dtc = map(pathlib.Path, sys.argv[1:])
 kernel = gzip.decompress(image.read_bytes())
 if kernel[56:60] != b'ARM\x64':
     raise SystemExit('Not an arm64 Image')
 data = dtb.read_bytes()
 if struct.unpack_from('>II', data) != (0xd00dfeed, len(data)) or b'__symbols__\0' not in data:
     raise SystemExit('Invalid or non-overlay DTB')
+dts = subprocess.check_output([dtc, '-q', '-I', 'dtb', '-O', 'dts', dtb], text=True)
+vendor = dts.partition('compatible = "android,vendor";')[2].partition('};')[0]
+if ('boot_devices = "soc/7824900.sdhci";' not in dts or
+        'fsmgr_flags = "wait,avb";' not in vendor or 'status = "disabled";' not in vendor):
+    raise SystemExit('Expected A-only eMMC boot device and ROM-managed vendor fstab')
+print('onclite: arm64, overlay symbols and A-only vendor fstab OK')
 PY
 cat "$boot/Image.gz" "$dtb" > "$boot/Image.gz-dtb"
 (cd "$boot"; sha256sum Image.gz dts/vendor/qcom/onclite.dtb Image.gz-dtb > SHA256SUMS; sha256sum -c SHA256SUMS)
@@ -62,15 +70,20 @@ if [ -s "$out/modules.order" ] && grep -q '\.ko$' "$out/modules.order"; then
   exit 1
 fi
 
-# Package the kernel blob with AnyKernel3. split_boot/flash_boot in
-# anykernel.sh keeps the stock ramdisk, cmdline, boot header and AVB data;
-# only zImage/Image.gz-dtb is replaced and DTBO/vbmeta are never touched.
+# Stage only the installer and the combined kernel/DTB, never extra images.
 stage=$out/ak3-stage
 rm -rf "$stage"
-mkdir -p "$stage"
-cp -a "$ak3_src/." "$stage/"
+installer=(anykernel.sh LICENSE META-INF/com/google/android/{update-binary,updater-script}
+           tools/{ak3-core.sh,busybox,fec,httools_static,lptools_static,magiskboot,magiskpolicy,snapshotupdater_static})
+mkdir -p "$stage"/{META-INF/com/google/android,tools}
+for entry in "${installer[@]}"; do
+  cp -p "$ak3_src/$entry" "$stage/$entry"
+done
+for setting in BLOCK=boot IS_SLOT_DEVICE=0 RAMDISK_COMPRESSION=preserve \
+               PATCH_VBMETA_FLAG=0 NO_MAGISK_CHECK=1 NO_VBMETA_PARTITION_PATCH=1; do
+  grep -Fxq "$setting;" "$stage/anykernel.sh" || { echo "Missing AnyKernel3 setting: $setting" >&2; exit 1; }
+done
 cp "$boot/Image.gz-dtb" "$stage/Image.gz-dtb"
-rm -f "$stage/dtbo.img" "$stage/dtb.img" "$stage/zImage"
 
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 subject=$(git log -1 --pretty=%s 2>/dev/null || echo unknown)
@@ -78,21 +91,10 @@ stamp=$(date -u +%Y%m%d-%H%M%S)
 zip_name="onclite-4.19.325-${commit}-${stamp}.zip"
 zip_path="$out/$zip_name"
 rm -f "$zip_path"
-(cd "$stage" && zip -r9 -q "$zip_path" *)
+(cd "$stage" && zip -9 -q "$zip_path" Image.gz-dtb "${installer[@]}")
 unzip -t "$zip_path" >/dev/null
-entries=$(unzip -Z1 "$zip_path")
-for entry in anykernel.sh Image.gz-dtb \
-             META-INF/com/google/android/update-binary \
-             tools/magiskboot tools/ak3-core.sh; do
-  if ! printf '%s\n' "$entries" | grep -qx "$entry"; then
-    echo "ERROR: missing $entry in $zip_name" >&2
-    exit 1
-  fi
-done
-if printf '%s\n' "$entries" | grep -qE '(^|/)dtbo\.img$'; then
-  echo "ERROR: dtbo.img must not be included in the flashable zip" >&2
-  exit 1
-fi
+diff -u <(printf '%s\n' Image.gz-dtb "${installer[@]}" | sort) <(unzip -Z1 "$zip_path" | sort)
+unzip -p "$zip_path" Image.gz-dtb | cmp - "$boot/Image.gz-dtb"
 zip_sha=$(sha256sum "$zip_path" | awk '{print $1}')
 printf '%s  %s\n' "$zip_sha" "$zip_name" > "$zip_path.sha256"
 echo "Flashable zip: $zip_path"
@@ -105,10 +107,10 @@ fi
 
 duration=$(( $(date +%s) - start ))
 caption=$(cat <<CAP
-[*BUILDING*] Linux 4.19.325 onclite (experimental)
+Linux 4.19.325 onclite (experimental)
 Commit: ${commit} ${subject}
 Built: $(date -u '+%Y-%m-%d %H:%M UTC') | ${duration}s | ${jobs} jobs
-Flashable: AnyKernel3 (split_boot/flash_boot, kernel only; no DTBO/vbmeta change)
+Flashable: AnyKernel3 (boot: Image.gz-dtb; DTBO/vbmeta partitions untouched)
 SHA256: ${zip_sha}
 CAP
 )

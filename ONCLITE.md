@@ -7,14 +7,24 @@ export BOT_TOKEN='...' CHAT_ID='...'
 OUT="$HOME/onclite-build/out" LD_LLD="$HOME/onclite-build/toolchain/usr/lib/llvm-18/bin/ld.lld" JOBS=2 ./build-onclite.sh
 ```
 
-Skrip membangun `arch/arm64/boot/{Image.gz,Image.gz-dtb,SHA256SUMS}` dan `arch/arm64/boot/dts/vendor/qcom/onclite.dtb` di bawah OUT, memeriksa magic arm64/DTB dan tidak adanya modul `.ko`, lalu otomatis mengemas kernel ke zip flashable AnyKernel3 `onclite-4.19.325-<commit>-<timestamp>.zip` beserta `.sha256`. Zip hanya berisi `Image.gz-dtb` dan memasang kernel lewat `split_boot; flash_boot;` sehingga ramdisk, cmdline, header boot dan data AVB asli dipertahankan; tidak ada `dtbo.img` di dalam zip. Setelah lolos uji `unzip -t`, skrip mengunggah zip ke Telegram memakai `BOT_TOKEN` dan `CHAT_ID`. DTB membawa simbol untuk overlay eksternal dan tetap tidak mengubah DTBO/vbmeta. Skrip tidak menghasilkan `boot.img` standalone atau paket modul untuk ROM.
+Skrip membangun `arch/arm64/boot/{Image.gz,Image.gz-dtb,SHA256SUMS}` dan `arch/arm64/boot/dts/vendor/qcom/onclite.dtb` di bawah OUT. Skrip memeriksa konfigurasi, format arm64, simbol overlay, fstab A-only dan tidak adanya modul `.ko`. Di onclite, `boot_devices` menunjuk ke `soc/7824900.sdhci`; first-stage init memakai fstab ROM untuk `vendor`.
+
+ZIP `onclite-4.19.325-<commit>-<timestamp>.zip` hanya memuat installer AnyKernel3 dan `Image.gz-dtb`. Skrip memeriksa daftar berkas, integritas ZIP dan kesamaan payload dengan hasil build, menyimpan `.sha256`, lalu mengunggah ZIP ke Telegram dengan `BOT_TOKEN` dan `CHAT_ID`.
+
+`split_boot; flash_boot;` memakai `magiskboot -n` saat unpack dan repack agar ramdisk terkompresi disalin apa adanya. Installer mengganti kernel beserta DTB yang menempel, menonaktifkan patch otomatis Magisk dan tidak menulis partisi DTBO atau vbmeta. Ukuran dan checksum boot berubah. Tanda tangan atau hash AVB untuk boot lama tidak dijamin valid setelah repack.
+
+## Pemilihan perangkat keras
+
+- Driver sentuh menunggu nama panel dari MDSS: `CSOT otm1901a` memakai GT1151Q, `boe hx8394f` memakai FocalTech. Pasangan untuk `shenchao ili9881` belum terkonfirmasi. Pembaruan firmware otomatis dan tes pabrik dinonaktifkan.
+- Driver sidik jari mengikuti referensi onclite 4.9: `androidboot.fpsensor=fpc` memilih FPC1020; selain itu Goodix. Keduanya berbagi pin, sehingga hanya driver terpilih yang didaftarkan. Periksa `cat /proc/cmdline` dan `cat /proc/hwinfo` saat uji perangkat.
+- Wi-Fi Prima dibangun langsung ke kernel (`PRONTO_WLAN` dan `WCNSS_CORE_PRONTO`); firmware dan HAL tetap berasal dari ROM.
 
 ## Flash ke perangkat
 
 1. Cold backup partisi `boot` asli sebelum mencoba.
-2. Flash zip AnyKernel3 lewat recovery (misalnya TWRP/Lineage Recovery) yang mendukung zip sideload/install. Pemeriksaan perangkat menerima `onclite`/`onc`.
-3. Zip hanya mengganti kernel di partisi `boot`; DTBO dan vbmeta tidak disentuh. Jika boot gagal, pulihkan backup `boot` asli.
-4. Hasil build terakhir: `onclite-4.19.325-1714372f9f11-20261228-152552.zip` (20.254.913 byte, SHA-256 `37b75b28872e609ea7d8759057c36af568c290547e53caa04e6cf5a5e6e8e33d`); upload Telegram berhasil (`message_id=35`). Uji boot fisik belum dilakukan.
+2. Verifikasi ZIP dengan `sha256sum -c nama-zip.zip.sha256` di direktori hasil build. Simulasi repack boot v1/2048 tidak menggantikan pengujian image ROM dan perangkat asli.
+3. Flash ZIP AnyKernel3 lewat recovery yang mendukung sideload/install. Pemeriksaan perangkat menerima `onclite`/`onc`.
+4. Jika boot gagal, pulihkan backup `boot` asli.
 
 Sumber adaptasi:
 - https://github.com/onclitedevelopment/kernel_devicetree-onclite/tree/eb23fbf63f069bce631b19ddc3822fdac2171264 (msm-4.9): DTS papan, panel, power, kamera dan periferal.

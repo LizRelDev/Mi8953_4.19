@@ -66,7 +66,7 @@ set_perm_recursive() {
 ### dump_boot functions:
 # split_boot (dump and split image only)
 split_boot() {
-  local splitfail;
+  local splitfail rawflag;
 
   if [ ! -e "$(echo "$BLOCK" | cut -d\  -f1)" ]; then
     abort "Invalid partition. Aborting...";
@@ -129,9 +129,12 @@ split_boot() {
   elif [ -f "$BIN/rkcrc" ]; then
     dd bs=4096 skip=8 iflag=skip_bytes conv=notrunc if=$BOOTIMG of=ramdisk.cpio.gz;
   else
-    (set -o pipefail; magiskboot unpack -h $BOOTIMG 2>&1 | tee infotmp >&2);
+    # Kernel-only install: keep compressed components byte-for-byte.
+    [ "$RAMDISK_COMPRESSION" = preserve ] && rawflag=-n;
+    (set -o pipefail; magiskboot unpack $rawflag -h $BOOTIMG 2>&1 | tee infotmp >&2);
     case $? in
-      1) splitfail=1;;
+      0|3) ;; # boot or vendor_boot
+      *) splitfail=1;;
     esac;
   fi;
 
@@ -380,8 +383,12 @@ flash_boot() {
     [ "$dt" ] && dt="--dt $dt";
     mkbootimg --kernel $kernel --ramdisk $ramdisk --cmdline "$cmdline" --base $base --pagesize $pagesize --kernel_offset $kernel_offset --ramdisk_offset $ramdisk_offset --tags_offset "$tags_offset" $dt --output $AKHOME/boot-new.img;
   else
-    [ "$kernel" ] && cp -f $kernel kernel;
-    [ "$ramdisk" ] && cp -f $ramdisk ramdisk.cpio;
+    if [ "$kernel" ] && [ "$kernel" != "$SPLITIMG/kernel" ]; then
+      cp -f "$kernel" kernel || abort "Copying kernel failed. Aborting...";
+    fi;
+    if [ "$ramdisk" ] && [ "$ramdisk" != "$SPLITIMG/ramdisk.cpio" ]; then
+      cp -f "$ramdisk" ramdisk.cpio || abort "Copying ramdisk failed. Aborting...";
+    fi;
     if [ -d vendor_ramdisk ]; then
       for i in vendor_ramdisk/*.cpio; do
         vndrname=$(basename $i .cpio);
@@ -463,7 +470,7 @@ flash_boot() {
       ;;
     esac;
     case $RAMDISK_COMPRESSION in
-      none|cpio) nocompflag="-n";;
+      none|cpio|preserve) nocompflag="-n";;
     esac;
     case $PATCH_VBMETA_FLAG in
       auto|"") [ "$PATCHVBMETAFLAG" ] || export PATCHVBMETAFLAG=false;;

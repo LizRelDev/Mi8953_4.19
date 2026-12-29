@@ -19,17 +19,21 @@ supported.vendorpatchlevels=
 '; } # end properties
 
 # boot shell variables
-# Only the kernel blob is replaced: split_boot/flash_boot keep the stock
-# ramdisk, cmdline, boot header and AVB data intact.
+# Repack boot only. Do not inherit Magisk's kernel, DT or vbmeta patches.
 BLOCK=boot;
 IS_SLOT_DEVICE=0;
-RAMDISK_COMPRESSION=auto;
-PATCH_VBMETA_FLAG=auto;
+RAMDISK_COMPRESSION=preserve;
+PATCH_VBMETA_FLAG=0;
+NO_VBMETA_PARTITION_PATCH=1;
+NO_MAGISK_CHECK=1;
+unset SLOT magisk_patched PATCHVBMETAFLAG;
 
 # import functions/variables and setup patching
 . tools/ak3-core.sh;
 
+[ -s "$AKHOME/Image.gz-dtb" ] || abort "Missing onclite kernel";
 split_boot;
+[ -s "$SPLITIMG/kernel" ] || abort "Cannot extract the original boot kernel";
 flash_boot;
 
 ui_print " ";

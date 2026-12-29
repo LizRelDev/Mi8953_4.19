@@ -21,6 +21,20 @@
 #include "onclite/onclite-pmic.dtsi"
 #include "onclite/onclite-thermal.dtsi"
 
+/* A-only eMMC: first-stage init uses the ROM's fstab, not the A/B entry. */
+&firmware {
+	android {
+		boot_devices = "soc/7824900.sdhci";
+
+		fstab {
+			vendor {
+				fsmgr_flags = "wait,avb";
+				status = "disabled";
+			};
+		};
+	};
+};
+
 / {
 	interrupt-parent = <&intc>;
 	model = "Qualcomm Technologies, Inc. SDM632 + PMI632 SOC";
