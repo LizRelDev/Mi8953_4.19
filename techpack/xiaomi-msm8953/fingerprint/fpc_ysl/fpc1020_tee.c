@@ -40,6 +40,7 @@
 #include <linux/notifier.h>
 #include <linux/fb.h>
 #include <linux/mdss_io_util.h>
+#include "../fp_sensor.h"
 
 
 #define FPC_TTW_HOLD_TIME 2000
@@ -58,7 +59,6 @@
 
 #define tyt_debug printk("tyt %s:%d\n", __func__, __LINE__)
 static struct proc_dir_entry *proc_entry;
-extern int fpsensor;
 
 static const char * const pctl_names[] = {
 	"fpc1020_reset_reset",
@@ -73,7 +73,7 @@ struct vreg_config {
 	int ua_load;
 };
 
-static const struct vreg_config const vreg_conf[] = {
+static const struct vreg_config vreg_conf[] = {
 	{ "vdd_ana", 1800000UL, 1800000UL, 6000, },
 	{ "vcc_spi", 1800000UL, 1800000UL, 10, },
 	{ "vdd_io", 1800000UL, 1800000UL, 6000, },
@@ -87,6 +87,7 @@ struct fpc1020_data {
 	struct regulator *vreg[ARRAY_SIZE(vreg_conf)];
 
 	struct wakeup_source *ttw_wl;
+	int irq;
 	int irq_gpio;
 	int rst_gpio;
 	struct mutex lock; /* To set/get exported values in sysfs */
@@ -120,12 +121,12 @@ static int vreg_setup(struct fpc1020_data *fpc1020, const char *name,
 found:
 	vreg = fpc1020->vreg[i];
 	if (enable) {
-		if (!vreg) {
-			vreg = regulator_get(dev, name);
-			if (IS_ERR(vreg)) {
-				dev_err(dev, "Unable to get %s\n", name);
-				return PTR_ERR(vreg);
-			}
+		if (vreg)
+			return 0;
+		vreg = regulator_get(dev, name);
+		if (IS_ERR(vreg)) {
+			dev_err(dev, "Unable to get %s\n", name);
+			return PTR_ERR(vreg);
 		}
 
 		if (regulator_count_voltages(vreg) > 0) {
@@ -346,8 +347,9 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
 
 	mutex_lock(&fpc1020->lock);
 	if (enable && !fpc1020->prepared) {
-		fpc1020->prepared = true;
-		select_pin_ctl(fpc1020, "fpc1020_reset_reset");
+		rc = select_pin_ctl(fpc1020, "fpc1020_reset_reset");
+		if (rc)
+			goto exit;
 
 		rc = vreg_setup(fpc1020, "vcc_spi", true);
 		if (rc)
@@ -369,13 +371,17 @@ static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
 		 * on the sensor after power up to be sure that the sensor is
 		 * in a good state after power up. Okeyed by ASIC. */
 
-		(void)select_pin_ctl(fpc1020, "fpc1020_reset_active");
+		rc = select_pin_ctl(fpc1020, "fpc1020_reset_active");
+		if (rc)
+			goto exit_3;
+		fpc1020->prepared = true;
 	} else if (!enable && fpc1020->prepared) {
 		rc = 0;
 		(void)select_pin_ctl(fpc1020, "fpc1020_reset_reset");
 
 		usleep_range(PWR_ON_SLEEP_MIN_US, PWR_ON_SLEEP_MAX_US);
 
+exit_3:
 		(void)vreg_setup(fpc1020, "vdd_ana", false);
 exit_2:
 		(void)vreg_setup(fpc1020, "vdd_io", false);
@@ -570,9 +576,7 @@ static int proc_show_ver(struct seq_file *file, void *v)
 
 static int proc_open(struct inode *inode, struct file *file)
 {
-	printk("fpc proc_open\n");
-	single_open(file, proc_show_ver, NULL);
-	return 0;
+	return single_open(file, proc_show_ver, NULL);
 }
 
 static const struct file_operations proc_file_fpc_ops = {
@@ -598,12 +602,6 @@ static int fpc1020_probe(struct platform_device *pdev)
 		rc = -ENOMEM;
 		goto exit;
 	}
-
-	if(fpsensor != 1){
-                 pr_err("Macle fpc1020_probe failed as fpsensor=%d(1=fp)\n", fpsensor);
-                 return -1;
-         }
-
 
 	fpc1020->dev = dev;
 	platform_set_drvdata(pdev, fpc1020);
@@ -657,61 +655,61 @@ static int fpc1020_probe(struct platform_device *pdev)
 		goto exit;
 
 	atomic_set(&fpc1020->wakeup_enabled, 0);
+	fpc1020->irq = gpio_to_irq(fpc1020->irq_gpio);
+	if (fpc1020->irq < 0)
+		return fpc1020->irq;
+	fpc1020->ttw_wl = wakeup_source_register(NULL, "fpc_ttw_wl");
+	if (!fpc1020->ttw_wl)
+		return -ENOMEM;
 
 	irqf = IRQF_TRIGGER_RISING | IRQF_ONESHOT;
 	if (of_property_read_bool(dev->of_node, "fpc,enable-wakeup")) {
 		irqf |= IRQF_NO_SUSPEND;
-		device_init_wakeup(dev, 1);
+		rc = device_init_wakeup(dev, true);
+		if (rc)
+			goto err_source;
 	}
 
 	mutex_init(&fpc1020->lock);
-	rc = devm_request_threaded_irq(dev, gpio_to_irq(fpc1020->irq_gpio),
+	rc = devm_request_threaded_irq(dev, fpc1020->irq,
 			NULL, fpc1020_irq_handler, irqf,
 			dev_name(dev), fpc1020);
-	if (rc) {
-		dev_err(dev, "could not request irq %d\n",
-				gpio_to_irq(fpc1020->irq_gpio));
-		goto exit;
-	}
-
-	dev_dbg(dev, "requested irq %d\n", gpio_to_irq(fpc1020->irq_gpio));
-
-	/* Request that the interrupt should be wakeable */
-	enable_irq_wake(gpio_to_irq(fpc1020->irq_gpio));
-
-	fpc1020->ttw_wl = wakeup_source_register(NULL, "fpc_ttw_wl");
-
-	rc = sysfs_create_group(&dev->kobj, &attribute_group);
-	if (rc) {
-		dev_err(dev, "could not create sysfs\n");
-		goto exit;
-	}
+	if (rc)
+		goto err_device;
+	rc = enable_irq_wake(fpc1020->irq);
+	if (rc)
+		goto err_irq;
 
 	if (of_property_read_bool(dev->of_node, "fpc,enable-on-boot")) {
-		dev_info(dev, "Enabling hardware\n");
-		(void)device_prepare(fpc1020, true);
+		rc = device_prepare(fpc1020, true);
+		if (rc)
+			goto err_wakeup;
 	}
 
 	rc = hw_reset(fpc1020);
-
-	 proc_entry = proc_create(PROC_NAME, 0777, NULL, &proc_file_fpc_ops);
-    	 if (NULL == proc_entry)
-             {
-                 printk(" gf3208 Couldn't create proc entry!");
-                 return -ENOMEM;
-             }
-             else
-             {
-                 printk("gf3208 Create proc entry success!");
-             }
-
+	if (rc)
+		goto err_wakeup;
+	rc = sysfs_create_group(&dev->kobj, &attribute_group);
+	if (rc)
+		goto err_wakeup;
+	proc_entry = proc_create(PROC_NAME, 0444, NULL, &proc_file_fpc_ops);
 
 	dev_info(dev, "%s: ok\n", __func__);
 	fpc1020->fb_black = false;
 	fpc1020->wait_finger_down = false;
 	fpc1020->fb_notifier = fpc_notif_block;
 	fb_register_client(&fpc1020->fb_notifier);
+	return 0;
 
+err_wakeup:
+	device_prepare(fpc1020, false);
+	disable_irq_wake(fpc1020->irq);
+err_irq:
+	devm_free_irq(dev, fpc1020->irq, fpc1020);
+err_device:
+	device_init_wakeup(dev, false);
+err_source:
+	wakeup_source_unregister(fpc1020->ttw_wl);
 exit:
 	return rc;
 }
@@ -721,18 +719,25 @@ static int fpc1020_remove(struct platform_device *pdev)
 	struct fpc1020_data *fpc1020 = platform_get_drvdata(pdev);
 	fb_unregister_client(&fpc1020->fb_notifier);
 	sysfs_remove_group(&pdev->dev.kobj, &attribute_group);
+	disable_irq_wake(fpc1020->irq);
+	devm_free_irq(&pdev->dev, fpc1020->irq, fpc1020);
+	device_init_wakeup(&pdev->dev, false);
+	device_prepare(fpc1020, false);
 	mutex_destroy(&fpc1020->lock);
 	wakeup_source_unregister(fpc1020->ttw_wl);
 	(void)vreg_setup(fpc1020, "vdd_ana", false);
 	(void)vreg_setup(fpc1020, "vdd_io", false);
 	(void)vreg_setup(fpc1020, "vcc_spi", false);
-	remove_proc_entry(PROC_NAME, NULL);
+	proc_remove(proc_entry);
 	dev_info(&pdev->dev, "%s\n", __func__);
 
 	return 0;
 }
 
 static struct of_device_id fpc1020_of_match[] = {
+#ifdef CONFIG_MACH_XIAOMI_ONCLITE
+	{ .compatible = "fpc,fpc1020", },
+#endif
 	{ .compatible = "fpc,fpc1020-ysl", },
 	{}
 };
@@ -750,14 +755,10 @@ static struct platform_driver fpc1020_driver = {
 
 static int __init fpc1020_init(void)
 {
-	int rc = platform_driver_register(&fpc1020_driver);
+	if (!fp_uses_fpc())
+		return -ENODEV;
 
-	if (!rc)
-		pr_info("%s OK\n", __func__);
-	else
-		pr_err("%s %d\n", __func__, rc);
-
-	return rc;
+	return platform_driver_register(&fpc1020_driver);
 }
 
 static void __exit fpc1020_exit(void)
