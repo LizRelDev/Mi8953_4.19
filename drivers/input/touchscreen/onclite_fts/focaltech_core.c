@@ -1429,11 +1429,6 @@ static int fts_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 		goto err_irq_req;
 	}
 
-	//add lockdowninfo by likang @20171010
-	fts_LockDownInfo_get(client,ts_data->tp_lockdown_info_temp);
-	printk("[FTS][tp_lockdown_info] lockdown=%s\n", ts_data->tp_lockdown_info_temp);
-	//end by likang @20171010
-
 	/* Secure the IRQ before publishing interfaces or starting ESD work. */
 	ret = fts_irq_registration(ts_data);
 	if (ret) {

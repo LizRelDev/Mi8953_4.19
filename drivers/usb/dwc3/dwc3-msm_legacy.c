@@ -3199,6 +3199,32 @@ static int dwc3_msm_eud_notifier(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+static int dwc3_msm_extcon_ready(struct device *dev, int start_idx)
+{
+	const int indices[] = { start_idx, start_idx + 1, 2 };
+	struct extcon_dev *edev;
+	int count, i;
+
+	if (!of_property_read_bool(dev->of_node, "extcon"))
+		return 0;
+
+	count = of_count_phandle_with_args(dev->of_node, "extcon", NULL);
+	if (count < 0)
+		return count;
+
+	/* Check the same VBUS, optional ID and EUD providers as registration. */
+	for (i = 0; i < ARRAY_SIZE(indices); i++) {
+		if (indices[i] >= count)
+			continue;
+		edev = extcon_get_edev_by_phandle(dev, indices[i]);
+		/* A null phandle is an unused connector, not a deferred one. */
+		if (IS_ERR(edev) && PTR_ERR(edev) != -ENODEV)
+			return PTR_ERR(edev);
+	}
+
+	return 0;
+}
+
 static int dwc3_msm_extcon_register(struct dwc3_msm *mdwc, int start_idx)
 {
 	struct device_node *node = mdwc->dev->of_node;
@@ -3516,6 +3542,25 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, mdwc);
 	mdwc->dev = &pdev->dev;
 
+	mdwc->type_c = !of_property_read_bool(node, "qcom,connector-type-uAB");
+	mdwc->usb_psy = power_supply_get_by_name("usb");
+	if (mdwc->usb_psy) {
+		power_supply_get_property(mdwc->usb_psy,
+			POWER_SUPPLY_PROP_CONNECTOR_TYPE, &pval);
+		if (pval.intval == POWER_SUPPLY_CONNECTOR_MICRO_USB)
+			mdwc->type_c = false;
+	}
+
+	/*
+	 * A successful child probe triggers deferred probing again. Defer before
+	 * populating DWC3/BAM when the charger extcon is not ready, otherwise each
+	 * retry can create/bind/remove children and keep initcall flush_work busy.
+	 * Do not register notifiers yet: their callbacks require the DWC3 child.
+	 */
+	ret = dwc3_msm_extcon_ready(dev, mdwc->type_c ? 0 : 3);
+	if (ret)
+		goto put_psy;
+
 	INIT_LIST_HEAD(&mdwc->req_complete_list);
 	INIT_WORK(&mdwc->resume_work, dwc3_resume_work);
 	INIT_WORK(&mdwc->restart_usb_work, dwc3_restart_usb_work);
@@ -3527,7 +3572,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	mdwc->dwc3_wq = alloc_ordered_workqueue("dwc3_wq", 0);
 	if (!mdwc->dwc3_wq) {
 		pr_err("%s: Unable to create workqueue dwc3_wq\n", __func__);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto put_psy;
 	}
 
 	/* Get all clks and gdsc reference */
@@ -3766,20 +3812,11 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 					"qcom,no-vbus-vote-with-type-C");
 
 	mutex_init(&mdwc->suspend_resume_mutex);
-	/* Mark type-C as true by default */
-	mdwc->type_c = true;
-	if (of_property_read_bool(node, "qcom,connector-type-uAB"))
-		mdwc->type_c = false;
 
-	mdwc->usb_psy = power_supply_get_by_name("usb");
 	if (!mdwc->usb_psy) {
 		dev_warn(mdwc->dev, "Could not get usb power_supply\n");
 		pval.intval = -EINVAL;
 	} else {
-		power_supply_get_property(mdwc->usb_psy,
-			POWER_SUPPLY_PROP_CONNECTOR_TYPE, &pval);
-		if (pval.intval == POWER_SUPPLY_CONNECTOR_MICRO_USB)
-			mdwc->type_c = false;
 		power_supply_get_property(mdwc->usb_psy,
 			POWER_SUPPLY_PROP_PRESENT, &pval);
 	}
@@ -3791,7 +3828,7 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	 */
 	ret = dwc3_msm_extcon_register(mdwc, mdwc->type_c ? 0 : 3);
 	if (ret)
-		goto put_psy;
+		goto put_dwc3;
 
 	/* Update initial VBUS/ID state from extcon */
 	if (mdwc->extcon_vbus && extcon_get_state(mdwc->extcon_vbus,
@@ -3822,10 +3859,6 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 
 	return 0;
 
-put_psy:
-	if (mdwc->usb_psy)
-		power_supply_put(mdwc->usb_psy);
-
 put_dwc3:
 	platform_device_put(mdwc->dwc3);
 	if (mdwc->bus_perf_client)
@@ -3839,6 +3872,9 @@ uninit_iommu:
 	of_platform_depopulate(&pdev->dev);
 err:
 	destroy_workqueue(mdwc->dwc3_wq);
+put_psy:
+	if (mdwc->usb_psy)
+		power_supply_put(mdwc->usb_psy);
 	return ret;
 }
 

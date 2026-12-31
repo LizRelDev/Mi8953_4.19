@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 &pmi632_charger {
+	dpdm-supply = <&qusb_phy>;
+	qcom,chg-vadc = <&pmi632_vadc>;
 	qcom,float-option = <1>;
 	qcom,auto-recharge-soc = <99>;
 	qcom,hvdcp-disable;

@@ -13,6 +13,8 @@
 #include "onclite/onclite-panel.dtsi"
 #include "onclite/onclite-battery.dtsi"
 #include "onclite/onclite-peripherals.dtsi"
+#include "onclite/onclite-storage.dtsi"
+#include "onclite/onclite-usb.dtsi"
 #include "onclite/onclite-audio.dtsi"
 #include "onclite/onclite-camera.dtsi"
 #include "onclite/onclite-memory.dtsi"

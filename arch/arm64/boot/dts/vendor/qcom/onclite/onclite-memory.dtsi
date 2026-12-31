@@ -1,5 +1,25 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
+/*
+ * Match the on-device 4.9 ramoops layout reported in recovery logs:
+ * console at 0x91400000 (2 MiB), pmsg at 0x91600000 (2 MiB), no ECC.
+ * Reserve it before dynamic CMA allocation; the splash region ends here.
+ * Keep the console at the base so the existing recovery can read it.
+ */
+/ {
+	reserved-memory {
+		ramoops@91400000 {
+			compatible = "ramoops";
+			reg = <0x0 0x91400000 0x0 0x400000>;
+			console-size = <0x200000>;
+			pmsg-size = <0x200000>;
+			record-size = <0>;
+			ftrace-size = <0>;
+			status = "okay";
+		};
+	};
+};
+
 &other_ext_mem {
 	reg = <0x0 0x84A00000 0x0 0x1E00000>;
 };

@@ -86,7 +86,7 @@
 };
 
 &thermal_zones {
-	pmi-vbat-lvl0 {
+	pmi632-vbat-lvl0 {
 		cooling-maps {
 			vbat_map0 {
 				trip = <&pmi632_vbat_lvl0>;
@@ -136,7 +136,7 @@
 		};
 	};
 
-	pmi-ibat-lvl0 {
+	pmi632-ibat-lvl0 {
 		cooling-maps {
 			ibat_map0 {
 				trip = <&pmi632_ibat_lvl0>;

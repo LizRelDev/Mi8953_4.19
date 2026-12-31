@@ -5,13 +5,23 @@
 	pinctrl-0 = <&backlight_therm_default &smb_therm_default>;
 
 	chan@53 {
+		/* PMI632 GPIO3/100k: the generic ADC_GPIO3_PU2 is 0x54. */
+		reg = <0x53>;
 		label = "backlight_therm";
+		qcom,ratiometric;
+		qcom,pre-scaling = <1 1>;
+		qcom,hw-settle-time = <15>;
 	};
 };
 
 &pmi632_adc_tm {
+	io-channels = <&pmi632_vadc 0x53>;
+
 	chan@53 {
+		reg = <0x53>;
 		label = "backlight_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <15>;
 	};
 };
 

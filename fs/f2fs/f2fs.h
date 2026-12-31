@@ -3453,6 +3453,10 @@ static inline int get_inline_xattr_addrs(struct inode *inode)
 	(offsetof(struct f2fs_inode, i_extra_end) -	\
 	offsetof(struct f2fs_inode, i_extra_isize))	\
 
+#define F2FS_LEGACY_EXTRA_ATTR_SIZE			\
+	(offsetof(struct f2fs_inode, i_compr_blocks) -	\
+	offsetof(struct f2fs_inode, i_extra_isize))
+
 #define F2FS_OLD_ATTRIBUTE_SIZE	(offsetof(struct f2fs_inode, i_addr))
 #define F2FS_FITS_IN_INODE(f2fs_inode, extra_isize, field)		\
 		((offsetof(typeof(*(f2fs_inode)), field) +	\
@@ -4450,6 +4454,16 @@ F2FS_FEATURE_FUNCS(sb_chksum, SB_CHKSUM);
 F2FS_FEATURE_FUNCS(casefold, CASEFOLD);
 F2FS_FEATURE_FUNCS(compression, COMPRESSION);
 F2FS_FEATURE_FUNCS(readonly, RO);
+
+static inline unsigned int f2fs_new_inode_extra_isize(struct f2fs_sb_info *sbi)
+{
+	/* Select space for new inodes only; never shrink an existing layout. */
+	if (IS_ENABLED(CONFIG_F2FS_FS_LEGACY_EXTRA_ATTR) &&
+			!f2fs_sb_has_compression(sbi))
+		return F2FS_LEGACY_EXTRA_ATTR_SIZE;
+
+	return F2FS_TOTAL_EXTRA_ATTR_SIZE;
+}
 
 #ifdef CONFIG_BLK_DEV_ZONED
 static inline bool f2fs_blkz_is_seq(struct f2fs_sb_info *sbi, int devi,

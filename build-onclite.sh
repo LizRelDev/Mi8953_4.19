@@ -32,35 +32,26 @@ args=(ARCH=arm64 O="$out" CC=clang-18 LD="$ld" AR=llvm-ar-18 NM=llvm-nm-18
 
 make "${args[@]}" vendor/onclite_defconfig
 for flag in ARCH_SDM632 MACH_XIAOMI_ONCLITE BUILD_ARM64_DT_OVERLAY \
-            QPNP_SMB5 QPNP_QG USB_DWC3_MSM_LEGACY DEVTMPFS CGROUP_DEVICE \
-            CGROUP_PIDS SECURITY_SELINUX RMNET_DATA SERIAL_MSM PRONTO_WLAN \
-            WCNSS_CORE_PRONTO FINGERPRINT_FPC GOODIX_FINGERPRINT; do
+             QPNP_SMB5 QPNP_QG USB_DWC3_MSM_LEGACY DEVTMPFS CGROUP_DEVICE \
+             CGROUP_PIDS SECURITY_SELINUX RMNET_DATA SERIAL_MSM PRONTO_WLAN \
+             WCNSS_CORE_PRONTO FINGERPRINT_FPC GOODIX_FINGERPRINT MMC_BLOCK \
+             MMC_SDHCI_MSM PINCTRL_MSM8953 REGULATOR_RPM_SMD PSTORE PSTORE_RAM \
+             PSTORE_CONSOLE PSTORE_PMSG QCOM_SPMI_ADC5 QTI_ADC_TM F2FS_FS \
+             F2FS_FS_LEGACY_EXTRA_ATTR; do
   grep -qx "CONFIG_${flag}=y" "$out/.config" || { echo "Missing CONFIG_${flag}=y" >&2; exit 1; }
 done
-for flag in USB_DWC3_QCOM MODULE_SIG FINGERPRINT_FPC1020 FINGERPRINT_GOODIX_GF3208; do
+for flag in USB_DWC3_QCOM MODULE_SIG FINGERPRINT_FPC1020 FINGERPRINT_GOODIX_GF3208 \
+            F2FS_FS_COMPRESSION; do
   grep -qx "# CONFIG_${flag} is not set" "$out/.config" || { echo "Unexpected CONFIG_$flag" >&2; exit 1; }
 done
 
+python3 -B "$repo/test-onclite-f2fs.py" "$out"
 make "${args[@]}" -j"$jobs" dtbs Image.gz modules
 
 boot=$out/arch/arm64/boot
 dtb=$boot/dts/vendor/qcom/onclite.dtb
-python3 - "$boot/Image.gz" "$dtb" "$out/scripts/dtc/dtc" <<'PY'
-import sys, gzip, struct, pathlib, subprocess
-image, dtb, dtc = map(pathlib.Path, sys.argv[1:])
-kernel = gzip.decompress(image.read_bytes())
-if kernel[56:60] != b'ARM\x64':
-    raise SystemExit('Not an arm64 Image')
-data = dtb.read_bytes()
-if struct.unpack_from('>II', data) != (0xd00dfeed, len(data)) or b'__symbols__\0' not in data:
-    raise SystemExit('Invalid or non-overlay DTB')
-dts = subprocess.check_output([dtc, '-q', '-I', 'dtb', '-O', 'dts', dtb], text=True)
-vendor = dts.partition('compatible = "android,vendor";')[2].partition('};')[0]
-if ('boot_devices = "soc/7824900.sdhci";' not in dts or
-        'fsmgr_flags = "wait,avb";' not in vendor or 'status = "disabled";' not in vendor):
-    raise SystemExit('Expected A-only eMMC boot device and ROM-managed vendor fstab')
-print('onclite: arm64, overlay symbols and A-only vendor fstab OK')
-PY
+python3 -B "$repo/check-onclite-boot.py" "$boot/Image.gz" "$dtb" "$out/scripts/dtc/dtc"
+python3 -B "$repo/test-onclite-boot.py" "$out"
 cat "$boot/Image.gz" "$dtb" > "$boot/Image.gz-dtb"
 (cd "$boot"; sha256sum Image.gz dts/vendor/qcom/onclite.dtb Image.gz-dtb > SHA256SUMS; sha256sum -c SHA256SUMS)
 
@@ -87,6 +78,10 @@ cp "$boot/Image.gz-dtb" "$stage/Image.gz-dtb"
 
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 subject=$(git log -1 --pretty=%s 2>/dev/null || echo unknown)
+if [ -n "$(git status --porcelain --untracked-files=normal 2>/dev/null)" ]; then
+  commit="${commit}-dirty"
+  subject="working tree changes (base: ${subject})"
+fi
 stamp=$(date -u +%Y%m%d-%H%M%S)
 zip_name="onclite-4.19.325-${commit}-${stamp}.zip"
 zip_path="$out/$zip_name"
@@ -111,6 +106,7 @@ Linux 4.19.325 onclite (experimental)
 Commit: ${commit} ${subject}
 Built: $(date -u '+%Y-%m-%d %H:%M UTC') | ${duration}s | ${jobs} jobs
 Flashable: AnyKernel3 (boot: Image.gz-dtb; DTBO/vbmeta partitions untouched)
+F2FS: new non-compression inodes use 24 extra bytes; existing 36-byte inodes are NOT converted. Not a bootloop fix. Do not flash yet: old recovery still cannot read existing 36-byte inodes; preserve data first.
 SHA256: ${zip_sha}
 CAP
 )
