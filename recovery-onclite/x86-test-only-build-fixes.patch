@@ -1,0 +1,148 @@
+--- a/arch/x86/Kconfig
++++ b/arch/x86/Kconfig
+@@ -34,6 +34,8 @@
+ 	select ARCH_HAS_MMIO_FLUSH
+ 	select ARCH_HAS_REFCOUNT
+ 	select ARCH_HAS_SG_CHAIN
++	select ARCH_HAS_SET_MEMORY
++	select TASKS_TRACE_RCU
+ 	select ARCH_HAS_UBSAN_SANITIZE_ALL
+ 	select ARCH_HAVE_NMI_SAFE_CMPXCHG
+ 	select ARCH_MIGHT_HAVE_ACPI_PDC		if ACPI
+--- a/arch/x86/entry/syscalls/syscall_32.tbl
++++ b/arch/x86/entry/syscalls/syscall_32.tbl
+@@ -394,4 +394,4 @@
+ 434	i386	pidfd_open		sys_pidfd_open
+ 436	i386	close_range		sys_close_range
+ 440	i386	process_madvise		sys_process_madvise
+-441	i386	epoll_pwait2		sys_epoll_pwait2		__ia32_sys_epoll_pwait2
++441	i386	epoll_pwait2		sys_epoll_pwait2		compat_sys_epoll_pwait2
+--- a/arch/x86/include/asm/thread_info.h
++++ b/arch/x86/include/asm/thread_info.h
+@@ -89,6 +89,7 @@
+ #define TIF_SPEC_FORCE_UPDATE	10	/* Force speculation MSR update in context switch */
+ #define TIF_USER_RETURN_NOTIFY	11	/* notify kernel of userspace return */
+ #define TIF_UPROBE		12	/* breakpointed or singlestepping */
++#define TIF_MM_RELEASED		13	/* x86 test-only Android MM backport */
+ #define TIF_NOTSC		16	/* TSC is not accessible in userland */
+ #define TIF_IA32		17	/* IA32 compatibility process */
+ #define TIF_NOHZ		19	/* in adaptive nohz mode */
+--- a/arch/x86/include/asm/uaccess.h
++++ b/arch/x86/include/asm/uaccess.h
+@@ -758,7 +758,15 @@
+  * checking before using them, but you have to surround them with the
+  * user_access_begin/end() pair.
+  */
+-#define user_access_begin()	__uaccess_begin()
++#define user_access_begin(ptr, len) ({ \
++	bool __ok = access_ok(VERIFY_READ, ptr, len); \
++	if (__ok) \
++		__uaccess_begin(); \
++	__ok; \
++})
++#define untagged_addr(addr) (addr)
++#define probe_kernel_address(ptr, val) \
++	copy_from_kernel_nofault(&(val), (ptr), sizeof(val))
+ #define user_access_end()	__uaccess_end()
+ 
+ #define unsafe_put_user(x, ptr, err_label)					\
+--- a/arch/x86/include/asm/cmpxchg.h
++++ b/arch/x86/include/asm/cmpxchg.h
+@@ -75,6 +75,7 @@
+  * information around.
+  */
+ #define arch_xchg(ptr, v)	__xchg_op((ptr), (v), xchg, "")
++#define xchg(ptr, v)	arch_xchg(ptr, v)
+ 
+ /*
+  * Atomic compare and exchange.  Compare OLD with MEM, if identical,
+--- a/arch/x86/include/asm/io.h
++++ b/arch/x86/include/asm/io.h
+@@ -70,6 +70,12 @@
+ build_mmio_write(__writel, "l", unsigned int, "r", )
+ 
+ #define readb_relaxed(a) __readb(a)
++#define readb_no_log(a) readb(a)
++#define readw_no_log(a) readw(a)
++#define readl_no_log(a) readl(a)
++#define writeb_no_log(v, a) writeb(v, a)
++#define writew_no_log(v, a) writew(v, a)
++#define writel_no_log(v, a) writel(v, a)
+ #define readw_relaxed(a) __readw(a)
+ #define readl_relaxed(a) __readl(a)
+ #define __raw_readb __readb
+--- a/include/linux/atomic.h
++++ b/include/linux/atomic.h
+@@ -1085,7 +1085,7 @@
+ static inline long long atomic64_fetch_add_unless(atomic64_t *v, long long a,
+ 						  long long u)
+ {
+-	long long c = atomic64_read(v);
++	typeof(v->counter) c = atomic64_read(v);
+ 
+ 	do {
+ 		if (unlikely(c == u))
+@@ -1105,10 +1105,12 @@
+  * Atomically adds @a to @v, if @v was not already @u.
+  * Returns true if the addition was done.
+  */
++#ifndef CONFIG_X86
+ static inline bool atomic64_add_unless(atomic64_t *v, long long a, long long u)
+ {
+ 	return atomic64_fetch_add_unless(v, a, u) != u;
+ }
++#endif
+ 
+ /**
+  * atomic64_inc_not_zero - increment unless the number is zero
+--- a/include/linux/compiler.h
++++ b/include/linux/compiler.h
+@@ -534,6 +534,9 @@
+  *
+  *  gcc: https://gcc.gnu.org/onlinedocs/gcc/Statement-Attributes.html#Statement-Attributes
+  */
++#ifndef __has_attribute
++#define __has_attribute(x) 0
++#endif
+ #if __has_attribute(__fallthrough__)
+ # define fallthrough                    __attribute__((__fallthrough__))
+ #else
+--- a/include/linux/llist.h
++++ b/include/linux/llist.h
+@@ -57,6 +57,7 @@
+ 
+ #include <linux/atomic.h>
+ #include <linux/kernel.h>
++#include <asm/cmpxchg.h>
+ 
+ struct llist_head {
+ 	struct llist_node *first;
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -261,7 +261,7 @@
+ 
+ #if defined(CONFIG_X86)
+ /* MPX specific bounds table or bounds directory */
+-# define VM_MPX		VM_ARCH_2
++# define VM_MPX		(1UL << 38) /* x86 test-only: MPX is disabled */
+ #endif
+ 
+ #ifndef VM_GROWSUP
+--- a/kernel/sysctl.c
++++ b/kernel/sysctl.c
+@@ -1428,7 +1428,6 @@
+ 		.extra1		= &zero,
+ 		.extra2		= &two,
+ 	},
+-#endif
+ 	{
+ 		.procname	= "bpf_stats_enabled",
+ 		.data		= &bpf_stats_enabled_key.key,
+@@ -1436,6 +1435,7 @@
+ 		.mode		= 0644,
+ 		.proc_handler	= bpf_stats_handler,
+ 	},
++#endif
+ #if defined(CONFIG_TREE_RCU) || defined(CONFIG_PREEMPT_RCU)
+ 	{
+ 		.procname	= "panic_on_rcu_stall",

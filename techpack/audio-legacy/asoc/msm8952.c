@@ -398,11 +398,24 @@ int is_ext_spk_gpio_support(struct platform_device *pdev,
 	return 0;
 }
 
+#ifdef CONFIG_MACH_XIAOMI_ONCLITE
+extern unsigned char aw87329_audio_kspk(void);
+extern unsigned char aw87329_audio_off(void);
+
+static int enable_spk_ext_pa(struct snd_soc_component *component, int enable)
+{
+	return (enable ? aw87329_audio_kspk() : aw87329_audio_off()) ? -EIO : 0;
+}
+#else
 static int enable_spk_ext_pa(struct snd_soc_component *component, int enable)
 {
 	struct snd_soc_card *card = component->card;
     struct msm_asoc_mach_data *pdata = snd_soc_card_get_drvdata(card);
+#ifdef CONFIG_MACH_XIAOMI_MIDO
     int is_mido = (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_MIDO);
+#else
+    int is_mido = 0;
+#endif
 
     if (!gpio_is_valid(pdata->spk_ext_pa_gpio)) {
         pr_err("%s: Invalid gpio: %d\n", __func__,
@@ -415,7 +428,11 @@ static int enable_spk_ext_pa(struct snd_soc_component *component, int enable)
 
     if (enable) {
         if (is_mido) {
+			#ifdef CONFIG_MACH_XIAOMI_MIDO
 			int pa_mode = EXT_PA_MODE;
+#else
+			int pa_mode = 0;
+#endif
             while (pa_mode > 0) {
                 gpio_set_value_cansleep(pdata->spk_ext_pa_gpio, 0);
                 udelay(2);
@@ -448,6 +465,7 @@ static int enable_spk_ext_pa(struct snd_soc_component *component, int enable)
     }
     return 0;
 }
+#endif
 
 static bool msm8952_swap_gnd_mic(struct snd_soc_component *component,
 							bool active)

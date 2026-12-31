@@ -10,30 +10,6 @@
  * GNU General Public License for more details.
  */
 &soc {
-	qcom,smp2p-modem@0x0b011008 {
-		compatible = "qcom,smp2p";
-		reg = <0x0b011008 0x4>;
-		qcom,remote-pid = <1>;
-		qcom,irq-bitmask = <0x4000>;
-		interrupts = <GIC_SPI 27 IRQ_TYPE_EDGE_RISING>;
-	};
-
-	qcom,smp2p-wcnss@0x0b011008 {
-		compatible = "qcom,smp2p";
-		reg = <0x0b011008 0x4>;
-		qcom,remote-pid = <4>;
-		qcom,irq-bitmask = <0x40000>;
-		interrupts = <GIC_SPI 143 IRQ_TYPE_EDGE_RISING>;
-	};
-
-	qcom,smp2p-adsp@0x0b011008 {
-		compatible = "qcom,smp2p";
-		reg = <0x0b011008 0x4>;
-		qcom,remote-pid = <2>;
-		qcom,irq-bitmask = <0x400>;
-		interrupts = <GIC_SPI 291 IRQ_TYPE_EDGE_RISING>;
-	};
-
 	smp2pgpio_smp2p_15_in: qcom,smp2pgpio-smp2p-15-in {
 		compatible = "qcom,smp2pgpio";
 		qcom,entry-name = "smp2p";

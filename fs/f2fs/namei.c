@@ -258,7 +258,7 @@ static struct inode *f2fs_new_inode(struct inode *dir, umode_t mode,
 
 	if (f2fs_sb_has_extra_attr(sbi)) {
 		set_inode_flag(inode, FI_EXTRA_ATTR);
-		F2FS_I(inode)->i_extra_isize = F2FS_TOTAL_EXTRA_ATTR_SIZE;
+		F2FS_I(inode)->i_extra_isize = f2fs_new_inode_extra_isize(sbi);
 	}
 
 	if (test_opt(sbi, INLINE_XATTR))

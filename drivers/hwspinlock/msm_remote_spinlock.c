@@ -470,6 +470,7 @@ void _remote_spin_release_all(uint32_t pid)
 	remote_spin_release_all_locks(pid, lock_count);
 }
 
+#define SMEM_SPINLOCK_ARRAY 7 /* SMEM item ID, not the array size */
 #define SMEM_SPINLOCK_COUNT 8
 #define SMEM_SPINLOCK_ARRAY_SIZE (SMEM_SPINLOCK_COUNT * sizeof(uint32_t))
 
@@ -478,14 +479,15 @@ static int remote_spinlock_init_address_smem(int id, _remote_spinlock_t *lock)
 	size_t size;
 	_remote_spinlock_t spinlock_start;
 
-	if (id >= SMEM_SPINLOCK_COUNT)
+	if (id < 0 || id >= SMEM_SPINLOCK_COUNT)
 		return -EINVAL;
 
-		spinlock_start = qcom_smem_get(QCOM_SMEM_HOST_ANY,
-				    SMEM_SPINLOCK_ARRAY_SIZE,
-				    &size);
-	if (spinlock_start == NULL)
-		return -ENXIO;
+	spinlock_start = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_SPINLOCK_ARRAY,
+				       &size);
+	if (IS_ERR(spinlock_start))
+		return PTR_ERR(spinlock_start);
+	if (!spinlock_start || size < SMEM_SPINLOCK_ARRAY_SIZE)
+		return -EINVAL;
 
 	*lock = spinlock_start + id;
 

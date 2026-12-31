@@ -24,6 +24,10 @@ qcom,ascent_3450mah {
 	qcom,jeita-soft-thresholds = <0x44bd 0x1fc4>;
 	/* COLD = 0 DegC, HOT = 45 DegC */
 	qcom,jeita-hard-thresholds = <0x4aa5 0x1bfb>;
+	/* COOL hys = 7 DegC, WARM hys = 38 DegC */
+	qcom,jeita-soft-hys-thresholds = <0x42bd 0x21c4>;
+	qcom,jeita-soft-fcc-ua = <1725000 2760000>;
+	qcom,jeita-soft-fv-uv = <4250000 4250000>;
 
 	qcom,fcc1-temp-lut {
 		qcom,lut-col-legend = <0 10 25 40 50>;

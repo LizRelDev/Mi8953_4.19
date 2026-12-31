@@ -1,0 +1,230 @@
+--- a/fs/f2fs/Kconfig
++++ b/fs/f2fs/Kconfig
+@@ -29,6 +29,25 @@
+ 	    - major filesystem information managed by f2fs currently
+ 	    - average SIT information about whole segments
+ 	    - current memory footprint consumed by f2fs.
++
++config F2FS_FS_COMPAT_36B
++	bool "Read uncompressed inodes with 36-byte extra attributes"
++	depends on F2FS_FS
++	help
++	  Recognize the 12-byte compression metadata extension used by newer
++	  kernels when computing inode data offsets. New inodes still reserve
++	  24 extra bytes. This does not implement compression: superblocks with
++	  compression, verity, casefold or unknown features are rejected.
++
++config ONCLITE_RESCUE_READONLY
++	bool "Read-only onclite data rescue kernel (NOT for Android boot)"
++	depends on F2FS_FS
++	select F2FS_FS_COMPAT_36B
++	help
++	  Force F2FS mounts read-only, prohibit read-write remounts and skip
++	  orphan and roll-forward replay. Mark eMMC block disks read-only at
++	  probe time; removable SD cards are not affected. This is a diagnostic
++	  recovery kernel, not an installer or filesystem repair environment.
+ 
+ config F2FS_FS_XATTR
+ 	bool "F2FS extended attributes"
+--- a/fs/f2fs/f2fs.h
++++ b/fs/f2fs/f2fs.h
+@@ -155,6 +155,14 @@
+ #define F2FS_FEATURE_LOST_FOUND		0x0200
+ #define F2FS_FEATURE_VERITY		0x0400	/* reserved */
+ #define F2FS_FEATURE_SB_CHKSUM		0x0800
++
++#define F2FS_COMPAT_SUPPORTED_FEATURES \
++	(F2FS_FEATURE_ENCRYPT | F2FS_FEATURE_BLKZONED | \
++	 F2FS_FEATURE_ATOMIC_WRITE | F2FS_FEATURE_EXTRA_ATTR | \
++	 F2FS_FEATURE_PRJQUOTA | F2FS_FEATURE_INODE_CHKSUM | \
++	 F2FS_FEATURE_FLEXIBLE_INLINE_XATTR | F2FS_FEATURE_QUOTA_INO | \
++	 F2FS_FEATURE_INODE_CRTIME | F2FS_FEATURE_LOST_FOUND | \
++	 F2FS_FEATURE_SB_CHKSUM)
+ 
+ #define __F2FS_HAS_FEATURE(raw_super, mask)				\
+ 	((raw_super->feature & cpu_to_le32(mask)) != 0)
+@@ -2823,6 +2831,12 @@
+ 	offsetof(struct f2fs_inode, i_extra_isize))	\
+ 
+ #define F2FS_OLD_ATTRIBUTE_SIZE	(offsetof(struct f2fs_inode, i_addr))
++#define F2FS_MAX_EXTRA_ATTR_SIZE \
++	(IS_ENABLED(CONFIG_F2FS_FS_COMPAT_36B) ? \
++	 (offsetof(struct f2fs_inode, i_compat_extra_end) - \
++	  offsetof(struct f2fs_inode, i_extra_isize)) : \
++	 F2FS_TOTAL_EXTRA_ATTR_SIZE)
++
+ #define F2FS_FITS_IN_INODE(f2fs_inode, extra_isize, field)		\
+ 		((offsetof(typeof(*(f2fs_inode)), field) +	\
+ 		sizeof((f2fs_inode)->field))			\
+--- a/fs/f2fs/inode.c
++++ b/fs/f2fs/inode.c
+@@ -230,12 +230,12 @@
+ 		return false;
+ 	}
+ 
+-	if (fi->i_extra_isize > F2FS_TOTAL_EXTRA_ATTR_SIZE ||
++	if (fi->i_extra_isize > F2FS_MAX_EXTRA_ATTR_SIZE ||
+ 			fi->i_extra_isize % sizeof(__le32)) {
+ 		set_sbi_flag(sbi, SBI_NEED_FSCK);
+ 		f2fs_warn(sbi, "%s: inode (ino=%lx) has corrupted i_extra_isize: %d, max: %zu",
+ 			  __func__, inode->i_ino, fi->i_extra_isize,
+-			  F2FS_TOTAL_EXTRA_ATTR_SIZE);
++			  F2FS_MAX_EXTRA_ATTR_SIZE);
+ 		return false;
+ 	}
+ 
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -1567,6 +1567,9 @@
+ 	int i, j;
+ #endif
+ 
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY) && !(*flags & MS_RDONLY))
++		return -EROFS;
++
+ 	/*
+ 	 * Save the old mount options in case we
+ 	 * need to restore them.
+@@ -2347,6 +2350,9 @@
+ static int __f2fs_commit_super(struct buffer_head *bh,
+ 			struct f2fs_super_block *super)
+ {
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY))
++		return -EROFS;
++
+ 	lock_buffer(bh);
+ 	if (super)
+ 		memcpy(bh->b_data + F2FS_SUPER_OFFSET, super, sizeof(*super));
+@@ -2467,6 +2473,14 @@
+ 		f2fs_info(sbi, "Magic Mismatch, valid(0x%x) - read(0x%x)",
+ 			  F2FS_SUPER_MAGIC, le32_to_cpu(raw_super->magic));
+ 		return -EINVAL;
++	}
++
++	if (IS_ENABLED(CONFIG_F2FS_FS_COMPAT_36B) &&
++	    (le32_to_cpu(raw_super->feature) &
++					~F2FS_COMPAT_SUPPORTED_FEATURES)) {
++		f2fs_err(sbi, "Unsupported features for compat36 reader: 0x%x",
++			 le32_to_cpu(raw_super->feature));
++		return -EOPNOTSUPP;
+ 	}
+ 
+ 	/* Check checksum_offset and crc in superblock */
+@@ -3169,6 +3183,12 @@
+ 	if (err)
+ 		goto free_options;
+ 
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY)) {
++		set_opt(sbi, DISABLE_ROLL_FORWARD);
++		clear_opt(sbi, DISCARD);
++		clear_opt(sbi, DISABLE_CHECKPOINT);
++	}
++
+ 	sbi->max_file_blocks = max_file_blocks();
+ 	sb->s_maxbytes = sbi->max_file_blocks <<
+ 				le32_to_cpu(raw_super->log_blocksize);
+@@ -3269,6 +3289,13 @@
+ 	err = f2fs_get_valid_checkpoint(sbi);
+ 	if (err) {
+ 		f2fs_err(sbi, "Failed to get valid F2FS checkpoint");
++		goto free_meta_inode;
++	}
++
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY) &&
++	    __is_set_ckpt_flags(F2FS_CKPT(sbi), CP_DISABLED_FLAG)) {
++		err = -EOPNOTSUPP;
++		f2fs_err(sbi, "Read-only rescue rejects disabled checkpoint");
+ 		goto free_meta_inode;
+ 	}
+ 
+@@ -3385,9 +3412,15 @@
+ 	}
+ #endif
+ 	/* if there are nt orphan nodes free them */
+-	err = f2fs_recover_orphan_inodes(sbi);
++	err = IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY) ? 0 :
++		f2fs_recover_orphan_inodes(sbi);
+ 	if (err)
+ 		goto free_meta;
++
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY)) {
++		f2fs_info(sbi, "Read-only rescue: no orphan or fsync replay");
++		goto reset_checkpoint;
++	}
+ 
+ 	if (unlikely(is_set_ckpt_flags(sbi, CP_DISABLED_FLAG)))
+ 		goto reset_checkpoint;
+@@ -3550,6 +3583,9 @@
+ static struct dentry *f2fs_mount(struct file_system_type *fs_type, int flags,
+ 			const char *dev_name, void *data)
+ {
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY))
++		flags |= MS_RDONLY;
++
+ 	return mount_bdev(fs_type, flags, dev_name, data, f2fs_fill_super);
+ }
+ 
+--- a/fs/f2fs/checkpoint.c
++++ b/fs/f2fs/checkpoint.c
+@@ -1558,7 +1558,8 @@
+ 	unsigned long long ckpt_ver;
+ 	int err = 0;
+ 
+-	if (f2fs_readonly(sbi->sb) || f2fs_hw_is_readonly(sbi))
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY) ||
++			f2fs_readonly(sbi->sb) || f2fs_hw_is_readonly(sbi))
+ 		return -EROFS;
+ 
+ 	if (unlikely(is_sbi_flag_set(sbi, SBI_CP_DISABLED))) {
+--- a/include/linux/f2fs_fs.h
++++ b/include/linux/f2fs_fs.h
+@@ -264,6 +264,12 @@
+ 			__le64 i_crtime;	/* creation time */
+ 			__le32 i_crtime_nsec;	/* creation time in nano scale */
+ 			__le32 i_extra_end[0];	/* for attribute size calculation */
++			/* Offset layout only; compression is unsupported. */
++			__le64 i_compr_blocks;
++			__u8 i_compress_algorithm;
++			__u8 i_log_cluster_size;
++			__le16 i_compress_flag;
++			__le32 i_compat_extra_end[0];
+ 		} __packed;
+ 		__le32 i_addr[DEF_ADDRS_PER_INODE];	/* Pointers to data blocks */
+ 	};
+--- a/drivers/mmc/card/block.c
++++ b/drivers/mmc/card/block.c
+@@ -260,6 +260,11 @@
+ 		return -EINVAL;
+ 	card = md->queue.card;
+ 
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY) && mmc_card_mmc(card)) {
++		mmc_blk_put(md);
++		return -EROFS;
++	}
++
+ 	mmc_get_card(card);
+ 
+ 	ret = mmc_switch(card, EXT_CSD_CMD_SET_NORMAL, EXT_CSD_BOOT_WP,
+@@ -1344,6 +1349,13 @@
+ static int mmc_blk_ioctl(struct block_device *bdev, fmode_t mode,
+ 	unsigned int cmd, unsigned long arg)
+ {
++	struct mmc_blk_data *md = bdev->bd_disk->private_data;
++
++	/* Raw commands can write even through a read-only file descriptor. */
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY) &&
++			mmc_card_mmc(md->queue.card))
++		return -EROFS;
++
+ 	switch (cmd) {
+ 	case MMC_IOC_CMD:
+ 		return mmc_blk_ioctl_cmd(bdev,
+@@ -4351,6 +4363,8 @@
+ 	 * and the write protect switch.
+ 	 */
+ 	md->read_only = mmc_blk_readonly(card);
++	if (IS_ENABLED(CONFIG_ONCLITE_RESCUE_READONLY) && mmc_card_mmc(card))
++		md->read_only = true;
+ 
+ 	md->disk = alloc_disk(perdev_minors);
+ 	if (md->disk == NULL) {

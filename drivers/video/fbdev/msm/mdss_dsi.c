@@ -523,7 +523,9 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 {
     int ret = 0;
     struct mdss_dsi_ctrl_pdata *ctrl_pdata = NULL;
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
     bool is_vince = false;
+#endif
 
     if (pdata == NULL) {
         pr_err("%s: Invalid input data\n", __func__);
@@ -538,7 +540,11 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
         is_vince = true;
 #endif
 
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
     if (!is_vince || !vspn_power_state) {
+#else
+    {
+#endif
         ret = msm_mdss_enable_vreg(
             ctrl_pdata->panel_power_data.vreg_config,
             ctrl_pdata->panel_power_data.num_vreg, 1);
@@ -548,9 +554,11 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
             return ret;
         }
 
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
         if (is_vince) {
             vspn_power_state = true;
         }
+#endif
     }
 
     if (pdata->panel_info.cont_splash_enabled ||
@@ -3714,7 +3722,9 @@ static int mdss_dsi_ctrl_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 	change_par_ctrl = ctrl_pdata;
+#endif
 	platform_set_drvdata(pdev, ctrl_pdata);
 
 	util = mdss_get_util_intf();
@@ -3961,7 +3971,9 @@ static void mdss_dsi_res_deinit(struct platform_device *pdev)
 		}
 	}
 
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 	change_par_ctrl = NULL;
+#endif
 
 	sdata = dsi_res->shared_data;
 	if (!sdata)
